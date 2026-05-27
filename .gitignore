@@ -1,0 +1,48 @@
+# Build and Gradle
+.gradle/
+build/
+**/build/
+*.iml
+.setting/
+.kotlin/
+
+# Android
+local.properties
+captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+*.ap_
+*.dex
+
+# IntelliJ/Android Studio
+.idea/caches/
+.idea/libraries/
+.idea/shelf/
+.idea/workspace.xml
+.idea/navEditor.xml
+.idea/assetWizardSettings.xml
+.idea/deploymentTargetSelector.xml
+.idea/renderResources.xml
+.idea/sqliteviewer.xml
+.idea/vcs.xml
+.idea/appInsightsSettings.xml
+.idea/modules.xml
+.idea/modules/
+*.iws
+*.ipr
+
+# Secrets and Keys
+*.jks
+*.keystore
+*.pk8
+*.pem
+google-services.json
+
+# Log files
+*.log
+
+# OS Files
+.DS_Store
+Thumbs.db
+desktop.ini
