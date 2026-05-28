@@ -10,6 +10,7 @@ import androidx.room.PrimaryKey
         Index("parentId"),
         Index("archived"),
         Index("createdAt"),
+        Index("sortOrder"),
     ],
 )
 data class CategoryEntity(
@@ -20,4 +21,5 @@ data class CategoryEntity(
     val parentId: Long? = null,
     val archived: Boolean = false,
     val createdAt: Long = System.currentTimeMillis(),
+    val sortOrder: Long = createdAt,
 )

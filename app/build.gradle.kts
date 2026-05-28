@@ -53,6 +53,7 @@ dependencies {
     implementation("androidx.work:work-runtime-ktx:2.9.1")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
+    implementation("sh.calvin.reorderable:reorderable:2.5.0")
 
     ksp("androidx.room:room-compiler:2.6.1")
 

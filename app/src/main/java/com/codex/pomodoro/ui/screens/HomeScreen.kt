@@ -23,10 +23,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -49,6 +47,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -85,6 +84,7 @@ fun HomeScreen(
     container: AppContainer,
     onRequestTimerNotificationPermission: (() -> Unit) -> Unit,
     darkTheme: Boolean,
+    isInPictureInPicture: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val categoryViewModel: CategoryViewModel = viewModel(
@@ -122,6 +122,18 @@ fun HomeScreen(
     )
     val todayLabel = remember {
         LocalDate.now().format(DateTimeFormatter.ofPattern("M月d日 EEEE", Locale.CHINA))
+    }
+
+    if (isInPictureInPicture) {
+        TimerPictureInPictureContent(
+            displayTime = timerState.displayTime,
+            mode = timerState.session.mode,
+            progress = timerState.progress,
+            selectedCategory = selectedCategory,
+            isDark = darkTheme,
+            modifier = modifier,
+        )
+        return
     }
 
     LaunchedEffect(timerState.session.targetDuration) {
@@ -257,6 +269,132 @@ fun HomeScreen(
                 minutes = timerState.session.targetDuration / 60,
                 onDismiss = timerViewModel::dismissFinished,
             )
+        }
+    }
+}
+
+@Composable
+private fun TimerPictureInPictureContent(
+    displayTime: String,
+    mode: TimerMode,
+    progress: Float,
+    selectedCategory: CategoryEntity?,
+    isDark: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val background = if (isDark) PomodoroColors.FocusDarkBackground else PomodoroColors.FocusLightBackground
+    val foreground = if (isDark) PomodoroColors.FocusDarkForeground else PomodoroColors.FocusLightForeground
+    val trackColor = foreground.copy(alpha = 0.14f)
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxSize()
+            .background(background)
+            .padding(10.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        val minSide = minOf(maxWidth, maxHeight)
+        val ringInset = if (minSide < 170.dp) 8.dp else 14.dp
+        val ringSize = if (minSide > ringInset + ringInset) {
+            minSide - ringInset - ringInset
+        } else {
+            minSide
+        }
+        val strokeWidth = if (minSide < 180.dp) 2.dp else 3.dp
+        val timeSize = when {
+            minSide < 150.dp -> 24.sp
+            minSide < 210.dp -> 32.sp
+            else -> 42.sp
+        }
+        val countUpTimeSize = when {
+            minSide < 150.dp -> 32.sp
+            minSide < 210.dp -> 44.sp
+            else -> 58.sp
+        }
+        val categoryTextSize = if (minSide < 170.dp) 10.sp else 12.sp
+
+        if (mode == TimerMode.CountUp) {
+            Text(
+                text = displayTime,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp),
+                fontSize = countUpTimeSize,
+                fontWeight = FontWeight.Medium,
+                fontFamily = OutfitFontFamily,
+                maxLines = 1,
+                softWrap = false,
+                style = TextStyle(
+                    letterSpacing = 0.sp,
+                    fontFeatureSettings = TabularNums,
+                ),
+                color = foreground,
+                textAlign = TextAlign.Center,
+            )
+        } else {
+            Box(
+                modifier = Modifier.size(ringSize),
+                contentAlignment = Alignment.Center,
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val stroke = strokeWidth.toPx()
+                    val diameter = size.minDimension - stroke
+                    val topLeft = stroke / 2f
+                    drawArc(
+                        color = trackColor,
+                        startAngle = -90f,
+                        sweepAngle = 360f,
+                        useCenter = false,
+                        topLeft = androidx.compose.ui.geometry.Offset(topLeft, topLeft),
+                        size = Size(diameter, diameter),
+                        style = Stroke(width = stroke, cap = StrokeCap.Round),
+                    )
+                    drawArc(
+                        color = foreground,
+                        startAngle = -90f,
+                        sweepAngle = 360f * (1f - progress.coerceIn(0f, 1f)),
+                        useCenter = false,
+                        topLeft = androidx.compose.ui.geometry.Offset(topLeft, topLeft),
+                        size = Size(diameter, diameter),
+                        style = Stroke(width = stroke, cap = StrokeCap.Round),
+                    )
+                }
+                Column(
+                    modifier = Modifier.padding(horizontal = 12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Text(
+                        text = displayTime,
+                        modifier = Modifier.fillMaxWidth(),
+                        fontSize = timeSize,
+                        fontWeight = FontWeight.Medium,
+                        fontFamily = OutfitFontFamily,
+                        maxLines = 1,
+                        softWrap = false,
+                        style = TextStyle(
+                            letterSpacing = 0.sp,
+                            fontFeatureSettings = TabularNums,
+                        ),
+                        color = foreground,
+                        textAlign = TextAlign.Center,
+                    )
+                    selectedCategory?.let { category ->
+                        Text(
+                            text = category.name,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp),
+                            fontSize = categoryTextSize,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            color = foreground.copy(alpha = 0.72f),
+                            textAlign = TextAlign.Center,
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -463,7 +601,7 @@ private fun TimerRing(
             Text(
                 text = displayTime,
                 fontSize = if (active) 82.sp else 56.sp,
-                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Bold,
+                fontWeight = if (active) FontWeight.Medium else FontWeight.SemiBold,
                 fontFamily = OutfitFontFamily,
                 style = TextStyle(
                     letterSpacing = if (active) 0.sp else 4.sp,
@@ -492,36 +630,55 @@ private fun CountdownPresets(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         listOf(25, 45, 60).forEach { minutes ->
-            OutlinedButton(
+            CountdownPresetButton(
+                minutes = minutes,
+                selected = targetMinutesText.toIntOrNull() == minutes,
                 onClick = { onPresetMinutes(minutes) },
                 modifier = Modifier
                     .weight(1f)
-                    .height(40.dp),
-                shape = RoundedCornerShape(8.dp),
-                border = BorderStroke(
-                    1.5.dp,
-                    if (targetMinutesText.toIntOrNull() == minutes) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        Color.Transparent
-                    },
-                ),
-                colors = ButtonDefaults.outlinedButtonColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                    contentColor = MaterialTheme.colorScheme.onSurface,
-                ),
-            ) {
-                Text("${minutes} 分", fontWeight = FontWeight.SemiBold)
-            }
+                    .height(48.dp),
+            )
         }
         PwaTextField(
             value = targetMinutesText,
             onValueChange = onTargetMinutesTextChange,
             placeholder = "自定义",
-            modifier = Modifier.width(70.dp),
+            modifier = Modifier.weight(1f),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             textAlign = TextAlign.Center,
         )
+    }
+}
+
+@Composable
+private fun CountdownPresetButton(
+    minutes: Int,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier.clickable(onClick = onClick),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        shape = RoundedCornerShape(8.dp),
+        border = BorderStroke(
+            0.5.dp,
+            if (selected) {
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.72f)
+            } else {
+                Color.Transparent
+            },
+        ),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Text(
+                "${minutes}分",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
     }
 }
 
@@ -556,7 +713,7 @@ private fun FinishOverlay(
                     "专注完成！",
                     style = MaterialTheme.typography.headlineMedium,
                     fontSize = 22.sp,
-                    fontWeight = FontWeight.ExtraBold,
+                    fontWeight = FontWeight.Bold,
                 )
                 Text(
                     "${minutes} 分钟已自动保存",
@@ -588,20 +745,24 @@ private fun CategorySection(
         modifier = Modifier
             .fillMaxWidth()
             .background(MaterialTheme.colorScheme.surfaceVariant)
-            .padding(horizontal = 20.dp, vertical = 32.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+            .padding(horizontal = 20.dp, vertical = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(
             "选择分类",
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            fontWeight = FontWeight.Bold,
+            fontWeight = FontWeight.SemiBold,
         )
 
         if (parents.isEmpty()) {
             Text("暂无分类", color = MaterialTheme.colorScheme.onSurfaceVariant)
         } else {
-            ThreeColumnGrid(items = parents) { parent ->
+            ThreeColumnGrid(
+                items = parents,
+                horizontalGap = 8.dp,
+                verticalGap = 8.dp,
+            ) { parent ->
                 ParentCategoryCard(
                     parent = parent,
                     hasChildren = childrenByParent[parent.id].orEmpty().isNotEmpty(),
@@ -616,12 +777,10 @@ private fun CategorySection(
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
                         "${parent.name} 的细分",
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 8.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.SemiBold,
                     )
                     val children = childrenByParent[parent.id].orEmpty()
                     if (children.isEmpty()) {
@@ -633,7 +792,11 @@ private fun CategorySection(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     } else {
-                        ThreeColumnGrid(items = children) { child ->
+                        ThreeColumnGrid(
+                            items = children,
+                            horizontalGap = 8.dp,
+                            verticalGap = 8.dp,
+                        ) { child ->
                             ChildCategoryCard(
                                 category = child,
                                 selected = selectedCategoryId == child.id,
@@ -660,18 +823,18 @@ private fun ParentCategoryCard(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .aspectRatio(1.18f)
+            .aspectRatio(1.58f)
             .clickable(onClick = onSelect),
         color = if (expanded) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surface,
         shape = RoundedCornerShape(8.dp),
         border = BorderStroke(
-            if (selected) 2.dp else 1.dp,
-            if (selected) categoryColor else MaterialTheme.colorScheme.outline,
+            0.5.dp,
+            if (selected) categoryColor.copy(alpha = 0.72f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.6f),
         ),
     ) {
         Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -685,14 +848,14 @@ private fun ParentCategoryCard(
                         contentDescription = if (expanded) "收起小类" else "展开小类",
                         onClick = onExpand,
                         modifier = Modifier.rotate(if (expanded) 90f else 0f),
-                        size = 28.dp,
+                        size = 24.dp,
                     )
                 }
             }
             Text(
                 parent.name,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
             )
         }
     }
@@ -708,24 +871,24 @@ private fun ChildCategoryCard(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .aspectRatio(1.45f)
+            .aspectRatio(1.75f)
             .clickable(onClick = onSelect),
         color = MaterialTheme.colorScheme.surface,
         shape = RoundedCornerShape(8.dp),
         border = BorderStroke(
-            if (selected) 2.dp else 1.dp,
-            if (selected) categoryColor else MaterialTheme.colorScheme.outline,
+            0.5.dp,
+            if (selected) categoryColor.copy(alpha = 0.72f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.6f),
         ),
     ) {
         Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             ColorIndicator(color = categoryColor, width = 14.dp, height = 4.dp)
             Text(
                 category.name,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
             )
         }
     }

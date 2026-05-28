@@ -21,8 +21,14 @@ class PomodoroRepository(
     suspend fun ensureDefaultCategories() = withContext(Dispatchers.IO) {
         if (categoryDao.getAllCategories().isNotEmpty()) return@withContext
 
-        defaultCategories.forEach { category ->
-            categoryDao.insert(category)
+        val now = System.currentTimeMillis()
+        defaultCategories.forEachIndexed { index, category ->
+            categoryDao.insert(
+                category.copy(
+                    createdAt = now + index,
+                    sortOrder = index.toLong(),
+                ),
+            )
         }
         onMutated()
     }
@@ -44,11 +50,15 @@ class PomodoroRepository(
         color: String,
         parentId: Long? = null,
     ): Long = withContext(Dispatchers.IO) {
+        val createdAt = System.currentTimeMillis()
+        val sortOrder = (categoryDao.getMaxSortOrder(parentId) ?: -1L) + 1L
         val id = categoryDao.insert(
             CategoryEntity(
                 name = name.trim(),
                 color = color,
                 parentId = parentId,
+                createdAt = createdAt,
+                sortOrder = sortOrder,
             ),
         )
         onMutated()
@@ -83,6 +93,50 @@ class PomodoroRepository(
 
     suspend fun archiveCategory(id: Long, archived: Boolean = true) = withContext(Dispatchers.IO) {
         categoryDao.setArchived(id, archived)
+        onMutated()
+    }
+
+    suspend fun moveCategory(
+        id: Long,
+        direction: Int,
+    ) = withContext(Dispatchers.IO) {
+        val existing = categoryDao.findById(id) ?: return@withContext
+        if (direction == 0 || existing.archived) return@withContext
+
+        val siblings = categoryDao.getActiveCategoriesByParent(existing.parentId)
+        val fromIndex = siblings.indexOfFirst { it.id == id }
+        if (fromIndex == -1) return@withContext
+
+        val toIndex = (fromIndex + direction.coerceIn(-1, 1)).coerceIn(siblings.indices)
+        if (toIndex == fromIndex) return@withContext
+
+        val reordered = siblings.toMutableList().apply {
+            val moved = removeAt(fromIndex)
+            add(toIndex, moved)
+        }
+        categoryDao.updateAll(
+            reordered.mapIndexed { index, category ->
+                category.copy(sortOrder = index.toLong())
+            },
+        )
+        onMutated()
+    }
+
+    suspend fun setCategoryOrder(
+        parentId: Long?,
+        orderedIds: List<Long>,
+    ) = withContext(Dispatchers.IO) {
+        if (orderedIds.isEmpty()) return@withContext
+        val siblings = categoryDao.getActiveCategoriesByParent(parentId)
+        val siblingsById = siblings.associateBy { it.id }
+        val orderedCategories = orderedIds.mapNotNull(siblingsById::get)
+        if (orderedCategories.size != siblings.size) return@withContext
+
+        categoryDao.updateAll(
+            orderedCategories.mapIndexed { index, category ->
+                category.copy(sortOrder = index.toLong())
+            },
+        )
         onMutated()
     }
 

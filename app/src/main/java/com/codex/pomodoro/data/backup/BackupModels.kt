@@ -45,6 +45,9 @@ data class BackupCategory(
     @JsonNames("createdAt", "created_at")
     @Serializable(with = FlexibleNullableLongSerializer::class)
     val createdAt: Long? = null,
+    @JsonNames("sortOrder", "sort_order")
+    @Serializable(with = FlexibleNullableLongSerializer::class)
+    val sortOrder: Long? = null,
     @Serializable(with = FlexibleBooleanSerializer::class)
     val archived: Boolean = false,
 )

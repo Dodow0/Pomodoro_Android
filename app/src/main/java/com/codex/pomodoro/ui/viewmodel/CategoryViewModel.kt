@@ -76,6 +76,24 @@ class CategoryViewModel(
         }
     }
 
+    fun moveCategory(
+        id: Long,
+        direction: Int,
+    ) {
+        viewModelScope.launch {
+            repository.moveCategory(id, direction)
+        }
+    }
+
+    fun setCategoryOrder(
+        parentId: Long?,
+        orderedIds: List<Long>,
+    ) {
+        viewModelScope.launch {
+            repository.setCategoryOrder(parentId, orderedIds)
+        }
+    }
+
     private suspend fun loadDurations() {
         _durationByCategory.value = repository.getTotalDurationByCategory()
     }

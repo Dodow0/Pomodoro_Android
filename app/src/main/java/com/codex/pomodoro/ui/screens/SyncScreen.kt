@@ -14,7 +14,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -34,6 +33,8 @@ import com.codex.pomodoro.AppContainer
 import com.codex.pomodoro.ui.components.PwaButton
 import com.codex.pomodoro.ui.components.PwaCard
 import com.codex.pomodoro.ui.components.PwaPageHeader
+import com.codex.pomodoro.ui.components.PwaSwitch
+import com.codex.pomodoro.ui.theme.PomodoroColors
 import com.codex.pomodoro.ui.theme.PomodoroSpacing
 import com.codex.pomodoro.ui.viewmodel.SyncViewModel
 import java.io.OutputStreamWriter
@@ -121,13 +122,19 @@ fun SyncScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.surfaceVariant),
     ) {
-        PwaPageHeader(
-            eyebrow = when {
+        val headerEyebrow = when {
                 state.pendingLifeUpCount > 0 -> "LifeUp 有待同步记录"
                 state.hasUnsyncedChanges -> "本地有未同步改动"
                 else -> "本地数据已同步"
-            },
+            }
+        PwaPageHeader(
+            eyebrow = headerEyebrow,
             title = "同步与数据",
+            eyebrowColor = if (headerEyebrow == "本地有未同步改动") {
+                PomodoroColors.Danger
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
         )
 
         Column(
@@ -147,7 +154,7 @@ fun SyncScreen(
                         Text("LifeUp 同步", style = MaterialTheme.typography.titleMedium)
                         Text("计时结束后写入 LifeUp", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    Switch(checked = state.lifeUpEnabled, onCheckedChange = viewModel::setLifeUpEnabled)
+                    PwaSwitch(checked = state.lifeUpEnabled, onCheckedChange = viewModel::setLifeUpEnabled)
                 }
                 if (state.pendingLifeUpCount > 0) {
                     Text(

@@ -7,14 +7,14 @@
         android:pathData="M13.172,2C13.702,2 14.211,2.211 14.586,2.586L21.296,9.296C22.235,10.235 22.235,11.765 21.296,12.704L16.704,17.296C15.765,18.235 14.235,18.235 13.296,17.296L6.586,10.586C6.211,10.211 6,9.702 6,9.172L6,3C6,2.448 6.448,2 7,2L13.172,2Z"
         android:fillColor="@android:color/transparent"
         android:strokeColor="@android:color/black"
-        android:strokeWidth="2"
+        android:strokeWidth="1.5"
         android:strokeLineCap="round"
         android:strokeLineJoin="round" />
     <path
         android:pathData="M2,7L2,13.172C2,13.702 2.211,14.211 2.586,14.586L9.296,21.296C10.165,22.165 11.53,22.25 12.487,21.489"
         android:fillColor="@android:color/transparent"
         android:strokeColor="@android:color/black"
-        android:strokeWidth="2"
+        android:strokeWidth="1.5"
         android:strokeLineCap="round"
         android:strokeLineJoin="round" />
     <path

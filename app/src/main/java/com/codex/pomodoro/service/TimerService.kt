@@ -155,7 +155,7 @@ class TimerService : Service() {
                     return@launch
                 }
 
-                notifier.notifyTimer(session, session.displayTime())
+                startForegroundTimer(session)
                 delay(1_000)
             }
         }

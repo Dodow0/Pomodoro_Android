@@ -205,6 +205,7 @@ class WebDavSyncRepository(
                     color = it.color,
                     parentId = it.parentId,
                     createdAt = it.createdAt,
+                    sortOrder = it.sortOrder,
                     archived = it.archived,
                 )
             },
@@ -262,6 +263,7 @@ class WebDavSyncRepository(
                     parentId = it.parentId,
                     archived = if (it.archived) 1 else 0,
                     createdAt = it.createdAt ?: System.currentTimeMillis(),
+                    sortOrder = it.sortOrder ?: it.createdAt ?: System.currentTimeMillis(),
                 )
             },
             records = records,
@@ -282,6 +284,7 @@ class WebDavSyncRepository(
             parentId = parentId,
             archived = archived,
             createdAt = createdAt ?: System.currentTimeMillis(),
+            sortOrder = sortOrder ?: createdAt ?: System.currentTimeMillis(),
         )
 
     private fun BackupRecord.toEntity(): TimerRecordEntity =
@@ -329,4 +332,6 @@ private data class WebDavCategory(
     val archived: Int = 0,
     @SerialName("created_at")
     val createdAt: Long,
+    @SerialName("sort_order")
+    val sortOrder: Long,
 )

@@ -71,15 +71,16 @@ fun PwaPageHeader(
     eyebrow: String,
     title: String,
     modifier: Modifier = Modifier,
+    eyebrowColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
     actions: @Composable () -> Unit = {},
 ) {
-    val borderColor = MaterialTheme.colorScheme.outline
+    val borderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
     Column(
         modifier = modifier
             .fillMaxWidth()
             .background(MaterialTheme.colorScheme.surface)
             .drawBehind {
-                val stroke = 1.dp.toPx()
+                val stroke = 0.5.dp.toPx()
                 drawLine(
                     color = borderColor,
                     start = androidx.compose.ui.geometry.Offset(0f, size.height - stroke / 2f),
@@ -104,8 +105,8 @@ fun PwaPageHeader(
                 Text(
                     eyebrow,
                     style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontWeight = FontWeight.SemiBold,
+                    color = eyebrowColor,
+                    fontWeight = FontWeight.Medium,
                 )
                 Text(title, style = MaterialTheme.typography.headlineMedium)
             }
@@ -135,7 +136,7 @@ fun PwaCard(
             ),
         color = color,
         shape = shape,
-        border = BorderStroke(1.dp, borderColor),
+        border = BorderStroke(0.5.dp, borderColor.copy(alpha = 0.6f)),
     ) {
         Column(
             modifier = Modifier.padding(contentPadding),
@@ -260,7 +261,7 @@ fun PwaButton(
                 .height(height)
                 .scale(scale),
             shape = shape,
-            border = BorderStroke(1.5.dp, resolvedBorder),
+            border = BorderStroke(0.5.dp, resolvedBorder.copy(alpha = 0.6f)),
             interactionSource = interactionSource,
             colors = ButtonDefaults.outlinedButtonColors(
                 containerColor = containerColor ?: Color.Transparent,
@@ -398,7 +399,7 @@ fun PwaTextField(
         modifier = modifier
             .then(if (singleLine) Modifier.height(48.dp) else Modifier.heightIn(min = 48.dp))
             .background(backgroundColor, RoundedCornerShape(PomodoroRadius.Md))
-            .border(1.5.dp, borderColor, RoundedCornerShape(PomodoroRadius.Md)),
+            .border(0.5.dp, borderColor.copy(alpha = 0.75f), RoundedCornerShape(PomodoroRadius.Md)),
         singleLine = singleLine,
         minLines = minLines,
         maxLines = maxLines,

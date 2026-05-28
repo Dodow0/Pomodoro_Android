@@ -1,10 +1,13 @@
 package com.codex.pomodoro
 
 import android.Manifest
+import android.app.PictureInPictureParams
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.util.Rational
 import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.EnterTransition
@@ -18,7 +21,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -32,13 +34,16 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -64,12 +69,17 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     private var pendingNotificationReadyAction: (() -> Unit)? = null
     private var hasAskedTimerNotificationPermission = false
+    private var isTimerRunningForPictureInPicture = false
+    private var isPictureInPictureEnabled = false
+    private var isInPictureInPictureUi by mutableStateOf(false)
     private lateinit var container: AppContainer
 
     private val requestNotificationPermission = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
-    ) {
-        pendingNotificationReadyAction?.invoke()
+    ) { isGranted ->
+        if (isGranted) {
+            pendingNotificationReadyAction?.invoke()
+        }
         pendingNotificationReadyAction = null
     }
 
@@ -85,6 +95,27 @@ class MainActivity : ComponentActivity() {
                 hasAskedTimerNotificationPermission = it
             }
         }
+        lifecycleScope.launch {
+            container.preferencesManager.timerSession.collect { session ->
+                isTimerRunningForPictureInPicture = session.isRunning && session.hasCategory
+            }
+        }
+        lifecycleScope.launch {
+            container.preferencesManager.pictureInPictureEnabled.collect {
+                isPictureInPictureEnabled = it
+            }
+        }
+        onBackPressedDispatcher.addCallback(
+            this,
+            object : OnBackPressedCallback(true) {
+                override fun handleOnBackPressed() {
+                    if (enterTimerPictureInPictureIfAvailable()) return
+                    isEnabled = false
+                    onBackPressedDispatcher.onBackPressed()
+                    isEnabled = true
+                }
+            },
+        )
         setContent {
             val darkTheme by container.preferencesManager.darkThemeEnabled
                 .collectAsStateWithLifecycle(initialValue = false)
@@ -93,6 +124,8 @@ class MainActivity : ComponentActivity() {
                 PomodoroApp(
                     container = container,
                     onRequestTimerNotificationPermission = ::requestTimerNotificationPermission,
+                    onEnterPictureInPicture = ::enterTimerPictureInPictureIfAvailable,
+                    isInPictureInPicture = isInPictureInPictureUi,
                 )
             }
         }
@@ -109,7 +142,6 @@ class MainActivity : ComponentActivity() {
         }
 
         if (hasAskedTimerNotificationPermission) {
-            onReady()
             return
         }
 
@@ -120,6 +152,39 @@ class MainActivity : ComponentActivity() {
         pendingNotificationReadyAction = onReady
         requestNotificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
+
+    override fun onUserLeaveHint() {
+        enterTimerPictureInPictureIfAvailable()
+        super.onUserLeaveHint()
+    }
+
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: android.content.res.Configuration,
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        isInPictureInPictureUi = isInPictureInPictureMode
+    }
+
+    private fun enterTimerPictureInPictureIfAvailable(requireEnabledPreference: Boolean = true): Boolean {
+        if (!canUsePictureInPicture()) return false
+        if (
+            (requireEnabledPreference && !isPictureInPictureEnabled) ||
+            !isTimerRunningForPictureInPicture ||
+            isInPictureInPictureMode
+        ) {
+            return false
+        }
+
+        val params = PictureInPictureParams.Builder()
+            .setAspectRatio(Rational(1, 1))
+            .build()
+        return enterPictureInPictureMode(params)
+    }
+
+    private fun canUsePictureInPicture(): Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
 }
 
 @Composable
@@ -145,6 +210,8 @@ private fun MainActivity.SyncSystemBars(darkTheme: Boolean) {
 private fun PomodoroApp(
     container: AppContainer,
     onRequestTimerNotificationPermission: (() -> Unit) -> Unit,
+    onEnterPictureInPicture: (Boolean) -> Boolean,
+    isInPictureInPicture: Boolean,
 ) {
     val navController = rememberNavController()
     val routes = listOf(
@@ -155,36 +222,72 @@ private fun PomodoroApp(
     )
     val darkTheme by container.preferencesManager.darkThemeEnabled
         .collectAsStateWithLifecycle(initialValue = false)
+    val pictureInPictureEnabled by container.preferencesManager.pictureInPictureEnabled
+        .collectAsStateWithLifecycle(initialValue = false)
     val timerSession by container.preferencesManager.timerSession
         .collectAsStateWithLifecycle(initialValue = com.codex.pomodoro.data.preferences.TimerSession())
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val canUsePictureInPicture = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+        context.packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
     val backStackEntry = navController.currentBackStackEntryAsState().value
     val currentDestination = backStackEntry?.destination
     val isFocusingOnTimer = currentDestination?.hierarchy?.any { it.route == AppRoute.Home.route } == true &&
         (timerSession.isRunning || timerSession.elapsed > 0)
 
+    if (isInPictureInPicture) {
+        HomeScreen(
+            container = container,
+            onRequestTimerNotificationPermission = onRequestTimerNotificationPermission,
+            darkTheme = darkTheme,
+            isInPictureInPicture = true,
+        )
+        return
+    }
+
     Scaffold(
         bottomBar = {
-            PwaBottomBar(
-                routes = routes,
-                currentDestinationRoute = currentDestination?.route,
-                darkTheme = darkTheme,
-                isFocusingOnTimer = isFocusingOnTimer,
-                onToggleTheme = {
-                    scope.launch {
-                        container.preferencesManager.setDarkThemeEnabled(!darkTheme)
-                    }
-                },
-                onNavigate = { route ->
-                    navController.navigate(route.route) {
-                        popUpTo(navController.graph.findStartDestination().id) {
-                            saveState = true
+            if (!isInPictureInPicture) {
+                PwaBottomBar(
+                    routes = routes,
+                    currentDestinationRoute = currentDestination?.route,
+                    darkTheme = darkTheme,
+                    isFocusingOnTimer = isFocusingOnTimer,
+                    onNavigate = { route ->
+                        navController.navigate(route.route) {
+                            popUpTo(navController.graph.findStartDestination().id) {
+                                saveState = true
+                            }
+                            launchSingleTop = true
+                            restoreState = true
                         }
-                        launchSingleTop = true
-                        restoreState = true
-                    }
-                },
-            )
+                    },
+                )
+            }
+        },
+        floatingActionButton = {
+            if (!isInPictureInPicture) {
+                GlobalActionButtons(
+                    darkTheme = darkTheme,
+                    pictureInPictureEnabled = pictureInPictureEnabled,
+                    canUsePictureInPicture = canUsePictureInPicture,
+                    isFocusingOnTimer = isFocusingOnTimer,
+                    onToggleTheme = {
+                        scope.launch {
+                            container.preferencesManager.setDarkThemeEnabled(!darkTheme)
+                        }
+                    },
+                    onTogglePictureInPicture = {
+                        val nextEnabled = !pictureInPictureEnabled
+                        scope.launch {
+                            container.preferencesManager.setPictureInPictureEnabled(nextEnabled)
+                        }
+                        if (nextEnabled && timerSession.isRunning) {
+                            onEnterPictureInPicture(false)
+                        }
+                    },
+                )
+            }
         },
     ) { innerPadding ->
         NavHost(
@@ -201,6 +304,7 @@ private fun PomodoroApp(
                     container = container,
                     onRequestTimerNotificationPermission = onRequestTimerNotificationPermission,
                     darkTheme = darkTheme,
+                    isInPictureInPicture = false,
                 )
             }
             composable(AppRoute.Stats.route) {
@@ -222,7 +326,6 @@ private fun PwaBottomBar(
     currentDestinationRoute: String?,
     darkTheme: Boolean,
     isFocusingOnTimer: Boolean,
-    onToggleTheme: () -> Unit,
     onNavigate: (AppRoute) -> Unit,
 ) {
     val navBackground = when {
@@ -236,70 +339,121 @@ private fun PwaBottomBar(
         else -> MaterialTheme.colorScheme.outline
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(navBackground),
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = navBackground,
+        border = BorderStroke(0.5.dp, borderColor.copy(alpha = 0.6f)),
     ) {
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            color = navBackground,
-            border = BorderStroke(1.dp, borderColor),
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(64.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(64.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                routes.forEach { route ->
-                    val selected = currentDestinationRoute == route.route
-                    PwaNavItem(
-                        route = route,
-                        selected = selected,
-                        isFocusingOnTimer = isFocusingOnTimer,
-                        darkTheme = darkTheme,
-                        onClick = { onNavigate(route) },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
+            routes.forEach { route ->
+                val selected = currentDestinationRoute == route.route
+                PwaNavItem(
+                    route = route,
+                    selected = selected,
+                    isFocusingOnTimer = isFocusingOnTimer,
+                    darkTheme = darkTheme,
+                    onClick = { onNavigate(route) },
+                    modifier = Modifier.weight(1f),
+                )
             }
         }
+    }
+}
 
-        Surface(
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .offset(x = (-16).dp, y = (-60).dp)
-                .size(44.dp)
-                .shadow(
-                    elevation = if (isFocusingOnTimer) 0.dp else 12.dp,
-                    shape = CircleShape,
-                    ambientColor = Color(0x05000000),
-                    spotColor = Color(0x0D000000),
-                )
-                .clickable(onClick = onToggleTheme),
-            color = if (isFocusingOnTimer && darkTheme) {
-                PomodoroColors.DarkPrimary.copy(alpha = 0.08f)
-            } else {
-                MaterialTheme.colorScheme.surface
-            },
-            contentColor = if (isFocusingOnTimer && darkTheme) {
-                PomodoroColors.DarkPrimary.copy(alpha = 0.9f)
-            } else {
-                MaterialTheme.colorScheme.onSurface
-            },
-            shape = CircleShape,
-            border = BorderStroke(1.dp, borderColor),
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    painter = painterResource(
-                        if (darkTheme) R.drawable.ic_lucide_sun else R.drawable.ic_lucide_moon,
-                    ),
-                    contentDescription = if (darkTheme) "切换浅色模式" else "切换深色模式",
-                )
-            }
+@Composable
+private fun GlobalActionButtons(
+    darkTheme: Boolean,
+    pictureInPictureEnabled: Boolean,
+    canUsePictureInPicture: Boolean,
+    isFocusingOnTimer: Boolean,
+    onToggleTheme: () -> Unit,
+    onTogglePictureInPicture: () -> Unit,
+) {
+    val borderColor = if (isFocusingOnTimer) {
+        if (darkTheme) {
+            PomodoroColors.FocusDarkForeground.copy(alpha = 0.22f)
+        } else {
+            PomodoroColors.FocusLightForeground.copy(alpha = 0.16f)
+        }
+    } else {
+        MaterialTheme.colorScheme.outline
+    }
+    val containerColor = if (isFocusingOnTimer && darkTheme) {
+        PomodoroColors.FocusDarkForeground.copy(alpha = 0.08f)
+    } else {
+        MaterialTheme.colorScheme.surface
+    }
+    val contentColor = if (isFocusingOnTimer && darkTheme) {
+        PomodoroColors.FocusDarkForeground.copy(alpha = 0.86f)
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        RoundActionButton(
+            icon = R.drawable.ic_lucide_picture_in_picture_2,
+            contentDescription = if (pictureInPictureEnabled) "关闭画中画" else "开启画中画",
+            enabled = canUsePictureInPicture,
+            selected = pictureInPictureEnabled,
+            containerColor = containerColor,
+            contentColor = contentColor,
+            borderColor = borderColor,
+            onClick = onTogglePictureInPicture,
+        )
+        RoundActionButton(
+            icon = if (darkTheme) R.drawable.ic_lucide_sun else R.drawable.ic_lucide_moon,
+            contentDescription = if (darkTheme) "切换浅色模式" else "切换深色模式",
+            enabled = true,
+            selected = false,
+            containerColor = containerColor,
+            contentColor = contentColor,
+            borderColor = borderColor,
+            onClick = onToggleTheme,
+        )
+    }
+}
+
+@Composable
+private fun RoundActionButton(
+    icon: Int,
+    contentDescription: String,
+    enabled: Boolean,
+    selected: Boolean,
+    containerColor: Color,
+    contentColor: Color,
+    borderColor: Color,
+    onClick: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier
+            .size(44.dp)
+            .shadow(
+                elevation = if (enabled) 10.dp else 0.dp,
+                shape = CircleShape,
+                ambientColor = Color(0x05000000),
+                spotColor = Color(0x0D000000),
+            )
+            .clickable(enabled = enabled, onClick = onClick),
+        color = if (selected) contentColor.copy(alpha = 0.12f) else containerColor,
+        contentColor = if (enabled) contentColor else contentColor.copy(alpha = 0.32f),
+        shape = CircleShape,
+        border = BorderStroke(
+            0.5.dp,
+            borderColor.copy(alpha = if (selected) 0.72f else 0.6f),
+        ),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                painter = painterResource(icon),
+                contentDescription = contentDescription,
+                modifier = Modifier.size(22.dp),
+            )
         }
     }
 }
@@ -357,7 +511,7 @@ private fun PwaNavItem(
                 route.label,
                 style = MaterialTheme.typography.labelSmall,
                 color = contentColor,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Medium,
             )
         }
     }

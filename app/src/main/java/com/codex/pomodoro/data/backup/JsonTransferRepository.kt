@@ -38,6 +38,7 @@ class JsonTransferRepository(
                     color = category.color,
                     parentId = category.parentId,
                     createdAt = category.createdAt,
+                    sortOrder = category.sortOrder,
                     archived = category.archived,
                 )
             },
@@ -178,5 +179,6 @@ internal fun CategoryEntity.toBackupCategory(): BackupCategory =
         color = color,
         parentId = parentId,
         createdAt = createdAt,
+        sortOrder = sortOrder,
         archived = archived,
     )

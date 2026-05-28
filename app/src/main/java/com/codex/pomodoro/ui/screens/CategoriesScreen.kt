@@ -9,6 +9,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -17,9 +18,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -44,9 +47,12 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -66,6 +72,8 @@ import com.codex.pomodoro.ui.theme.PomodoroColors
 import com.codex.pomodoro.ui.theme.PomodoroRadius
 import com.codex.pomodoro.ui.theme.PomodoroSpacing
 import com.codex.pomodoro.ui.viewmodel.CategoryViewModel
+import sh.calvin.reorderable.ReorderableItem
+import sh.calvin.reorderable.rememberReorderableLazyGridState
 import android.graphics.Color as AndroidColor
 
 @Composable
@@ -78,11 +86,7 @@ fun CategoriesScreen(
     val allCategories by viewModel.allCategories.collectAsStateWithLifecycle()
     val durationByCategory by viewModel.durationByCategory.collectAsStateWithLifecycle()
 
-    val parents = activeCategories.filter { it.parentId == null }
-    val childrenByParent = activeCategories.filter { it.parentId != null }.groupBy { it.parentId }
-    val archivedList = allCategories.filter { it.archived }
-
-    var expandedIds by rememberSaveable { mutableStateOf(emptySet<Long>()) }
+    var expandedIdList by rememberSaveable { mutableStateOf(emptyList<Long>()) }
     var showArchived by rememberSaveable { mutableStateOf(false) }
     var editingCategory by remember { mutableStateOf<CategoryEntity?>(null) }
     var draftName by rememberSaveable { mutableStateOf("") }
@@ -92,7 +96,61 @@ fun CategoriesScreen(
     var colorPickerOpen by rememberSaveable { mutableStateOf(false) }
     var scrollToFormRequest by rememberSaveable { mutableStateOf(0) }
     var pendingAction by remember { mutableStateOf<CategoryAction?>(null) }
-    val listState = rememberLazyListState()
+    var orderedCategories by remember { mutableStateOf<List<CategoryEntity>>(emptyList()) }
+    var isReordering by remember { mutableStateOf(false) }
+    val gridState = rememberLazyGridState()
+    val haptic = LocalHapticFeedback.current
+
+    LaunchedEffect(activeCategories, isReordering) {
+        if (!isReordering) {
+            orderedCategories = activeCategories
+        }
+    }
+
+    val displayCategories = orderedCategories.takeIf { it.isNotEmpty() } ?: activeCategories
+    val parents = displayCategories.filter { it.parentId == null }
+    val childrenByParent = displayCategories.filter { it.parentId != null }.groupBy { it.parentId }
+    val archivedList = allCategories.filter { it.archived }
+    val expandedIds = expandedIdList.toSet()
+    val hasReorderableSiblings = parents.size > 1 || childrenByParent.values.any { it.size > 1 }
+    val gridItems = remember(parents, childrenByParent, expandedIds) {
+        buildList {
+            parents.forEach { parent ->
+                add(CategoryGridItem.Category(parent))
+                if (parent.id in expandedIds) {
+                    childrenByParent[parent.id].orEmpty().forEach { child ->
+                        add(CategoryGridItem.Category(child))
+                    }
+                }
+            }
+        }
+    }
+    val reorderableGridState = if (hasReorderableSiblings) {
+        rememberReorderableLazyGridState(gridState) { from, to ->
+            val fromItem = gridItems.getOrNull(from.index) as? CategoryGridItem.Category ?: return@rememberReorderableLazyGridState
+            val toItem = gridItems.getOrNull(to.index) as? CategoryGridItem.Category ?: return@rememberReorderableLazyGridState
+            val parentId = fromItem.category.parentId
+            if (parentId != toItem.category.parentId) return@rememberReorderableLazyGridState
+
+            val siblingIds = displayCategories
+                .filter { !it.archived && it.parentId == parentId }
+                .map { it.id }
+            val fromSiblingIndex = siblingIds.indexOf(fromItem.category.id)
+            val toSiblingIndex = siblingIds.indexOf(toItem.category.id)
+            if (fromSiblingIndex == -1 || toSiblingIndex == -1 || fromSiblingIndex == toSiblingIndex) {
+                return@rememberReorderableLazyGridState
+            }
+
+            val nextSiblingIds = siblingIds.toMutableList().apply {
+                val moved = removeAt(fromSiblingIndex)
+                add(toSiblingIndex, moved)
+            }
+            orderedCategories = applyCategoryOrder(displayCategories, parentId, nextSiblingIds)
+            viewModel.setCategoryOrder(parentId, nextSiblingIds)
+        }
+    } else {
+        null
+    }
 
     fun resetForm() {
         editingCategory = null
@@ -114,7 +172,7 @@ fun CategoriesScreen(
     }
 
     fun startAddChild(parent: CategoryEntity) {
-        expandedIds = expandedIds + parent.id
+        expandedIdList = (expandedIdList + parent.id).distinct()
         editingCategory = null
         draftName = ""
         draftColor = normalizeColorDraft(parent.color)
@@ -148,9 +206,9 @@ fun CategoriesScreen(
         )
     }
 
-    LaunchedEffect(scrollToFormRequest, parents.size) {
+    LaunchedEffect(scrollToFormRequest, gridItems.size) {
         if (scrollToFormRequest > 0) {
-            listState.animateScrollToItem(index = parents.size)
+            gridState.animateScrollToItem(index = gridItems.size)
         }
     }
 
@@ -161,49 +219,88 @@ fun CategoriesScreen(
     ) {
         PwaPageHeader(eyebrow = "任务管理", title = "分类")
 
-        LazyColumn(
-            state = listState,
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(1),
+            state = gridState,
             modifier = Modifier
-                .fillMaxSize()
-                .padding(PomodoroSpacing.ScreenHorizontal),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+                .fillMaxSize(),
+            contentPadding = PaddingValues(PomodoroSpacing.ScreenHorizontal),
+            horizontalArrangement = Arrangement.spacedBy(0.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            items(parents, key = { it.id }) { parent ->
-                val expanded = parent.id in expandedIds
-                val children = childrenByParent[parent.id].orEmpty()
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    CategoryRow(
-                        category = parent,
-                        durationText = durationFor(parent).takeIf { it > 0 }?.let(DateHelpers::formatDuration),
-                        isParent = true,
+            items(
+                items = gridItems,
+                key = { it.key },
+            ) { item ->
+                val category = item.category
+                val isParent = category.parentId == null
+                val expanded = category.id in expandedIds
+                val siblings = if (isParent) parents else childrenByParent[category.parentId].orEmpty()
+
+                if (reorderableGridState == null) {
+                    CategoryGridCard(
+                        category = category,
+                        durationText = durationFor(category).takeIf { it > 0 }?.let(DateHelpers::formatDuration),
+                        isParent = isParent,
                         expanded = expanded,
+                        isDragging = false,
                         onToggleExpand = {
-                            expandedIds = if (expanded) expandedIds - parent.id else expandedIds + parent.id
+                            expandedIdList = if (expanded) {
+                                expandedIdList - category.id
+                            } else {
+                                (expandedIdList + category.id).distinct()
+                            }
                         },
-                        onEdit = { startEdit(parent) },
-                        onAddChild = { startAddChild(parent) },
-                        onArchive = { pendingAction = CategoryAction.Archive(parent) },
-                        onDelete = { pendingAction = CategoryAction.Delete(parent) },
+                        onEdit = { startEdit(category) },
+                        onAddChild = { startAddChild(category) },
+                        onArchive = { pendingAction = CategoryAction.Archive(category) },
+                        onDelete = { pendingAction = CategoryAction.Delete(category) },
                     )
-                    if (expanded) {
-                        children.forEach { child ->
-                            CategoryRow(
-                                category = child,
-                                durationText = durationFor(child).takeIf { it > 0 }?.let(DateHelpers::formatDuration),
-                                isParent = false,
-                                expanded = false,
-                                onToggleExpand = {},
-                                onEdit = { startEdit(child) },
-                                onAddChild = {},
-                                onArchive = {},
-                                onDelete = { pendingAction = CategoryAction.Delete(child) },
-                            )
-                        }
+                } else {
+                    ReorderableItem(
+                        state = reorderableGridState,
+                        key = item.key,
+                    ) { isDragging ->
+                        CategoryGridCard(
+                            category = category,
+                            durationText = durationFor(category).takeIf { it > 0 }?.let(DateHelpers::formatDuration),
+                            isParent = isParent,
+                            expanded = expanded,
+                            isDragging = isDragging,
+                            onToggleExpand = {
+                                expandedIdList = if (expanded) {
+                                    expandedIdList - category.id
+                                } else {
+                                    (expandedIdList + category.id).distinct()
+                                }
+                            },
+                            onEdit = { startEdit(category) },
+                            onAddChild = { startAddChild(category) },
+                            onArchive = { pendingAction = CategoryAction.Archive(category) },
+                            onDelete = { pendingAction = CategoryAction.Delete(category) },
+                            modifier = Modifier.then(
+                                if (siblings.size > 1) {
+                                    Modifier.longPressDraggableHandle(
+                                        onDragStarted = {
+                                            isReordering = true
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        },
+                                        onDragStopped = {
+                                            isReordering = false
+                                        },
+                                    )
+                                } else {
+                                    Modifier
+                                },
+                            ),
+                        )
                     }
                 }
             }
 
-            item {
+            item(
+                span = { GridItemSpan(maxLineSpan) },
+            ) {
                 CategoryFormCard(
                     editingCategory = editingCategory,
                     name = draftName,
@@ -226,7 +323,7 @@ fun CategoriesScreen(
                                 color = savedColor,
                                 parentId = draftParentId,
                             )
-                            draftParentId?.let { expandedIds = expandedIds + it }
+                            draftParentId?.let { expandedIdList = (expandedIdList + it).distinct() }
                         } else {
                             viewModel.updateCategory(
                                 id = editing.id,
@@ -241,7 +338,9 @@ fun CategoriesScreen(
                 )
             }
 
-            item {
+            item(
+                span = { GridItemSpan(maxLineSpan) },
+            ) {
                 ArchiveSection(
                     archivedCategories = archivedList,
                     expanded = showArchived,
@@ -255,29 +354,63 @@ fun CategoriesScreen(
     }
 }
 
+private sealed class CategoryGridItem(
+    val key: String,
+) {
+    abstract val category: CategoryEntity
+
+    data class Category(
+        override val category: CategoryEntity,
+    ) : CategoryGridItem("category-${category.id}")
+}
+
+private fun applyCategoryOrder(
+    categories: List<CategoryEntity>,
+    parentId: Long?,
+    orderedIds: List<Long>,
+): List<CategoryEntity> {
+    val categoriesById = categories.associateBy { it.id }
+    val reorderedSiblings = orderedIds.mapNotNull(categoriesById::get)
+    var siblingIndex = 0
+    return categories.map { category ->
+        if (!category.archived && category.parentId == parentId && siblingIndex < reorderedSiblings.size) {
+            reorderedSiblings[siblingIndex++]
+        } else {
+            category
+        }
+    }
+}
+
 @Composable
-private fun CategoryRow(
+private fun CategoryGridCard(
     category: CategoryEntity,
     durationText: String?,
     isParent: Boolean,
     expanded: Boolean,
+    isDragging: Boolean,
     onToggleExpand: () -> Unit,
     onEdit: () -> Unit,
     onAddChild: () -> Unit,
     onArchive: () -> Unit,
     onDelete: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val categoryColor = parseColorOrDefault(category.color, MaterialTheme.colorScheme.primary)
     val background = if (isParent) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceVariant
+    val borderColor = if (isDragging) {
+        MaterialTheme.colorScheme.primary.copy(alpha = 0.75f)
+    } else {
+        MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
+    }
 
     Surface(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .padding(start = if (isParent) 0.dp else 16.dp)
             .clickable(onClick = onEdit),
         color = background,
         shape = RoundedCornerShape(PomodoroRadius.Md),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        border = BorderStroke(if (isDragging) 1.dp else 0.5.dp, borderColor),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -301,8 +434,16 @@ private fun CategoryRow(
                     Spacer(Modifier.width(32.dp))
                 }
                 ColorIndicator(color = categoryColor)
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(category.name, style = MaterialTheme.typography.titleSmall)
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        category.name,
+                        style = MaterialTheme.typography.titleSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                     durationText?.let {
                         Text(
                             it,
@@ -312,24 +453,30 @@ private fun CategoryRow(
                     }
                 }
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 if (isParent) {
                     PwaIconButton(
                         icon = R.drawable.ic_lucide_plus,
                         contentDescription = "添加小类",
                         onClick = onAddChild,
                         tint = MaterialTheme.colorScheme.primary,
+                        size = 28.dp,
                     )
                     PwaIconButton(
                         icon = R.drawable.ic_lucide_archive,
                         contentDescription = "归档分类",
                         onClick = onArchive,
+                        size = 28.dp,
                     )
                 }
                 PwaIconButton(
                     icon = R.drawable.ic_lucide_trash_2,
                     contentDescription = "删除分类",
                     onClick = onDelete,
+                    size = 28.dp,
                 )
             }
         }
@@ -355,7 +502,8 @@ private fun CategoryFormCard(
 ) {
     val isEditing = editingCategory != null
     val previewColor = parseColorOrDefault(color, MaterialTheme.colorScheme.primary)
-    val selectedParentName = parentOptions.firstOrNull { it.id == parentId }?.name ?: "无（作为大类）"
+    val selectedParent = parentOptions.firstOrNull { it.id == parentId }
+    val selectedParentName = selectedParent?.name ?: "无（作为大类）"
 
     PwaCard(contentPadding = 24.dp) {
         Text(
@@ -366,7 +514,7 @@ private fun CategoryFormCard(
             },
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            fontWeight = FontWeight.Bold,
+            fontWeight = FontWeight.SemiBold,
         )
 
         PwaTextField(
@@ -384,29 +532,90 @@ private fun CategoryFormCard(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable { onParentMenuExpandedChange(true) },
-                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        color = if (parentMenuExpanded) {
+                            MaterialTheme.colorScheme.surface
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant
+                        },
                         shape = RoundedCornerShape(PomodoroRadius.Md),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        border = BorderStroke(
+                            0.5.dp,
+                            if (parentMenuExpanded) {
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.75f)
+                            } else {
+                                Color.Transparent
+                            },
+                        ),
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(selectedParentName, style = MaterialTheme.typography.labelLarge)
-                            Icon(
-                                painter = painterResource(R.drawable.ic_lucide_chevron_right),
-                                contentDescription = null,
-                                modifier = Modifier.rotate(90f),
-                            )
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                selectedParent?.let { parent ->
+                                    ColorIndicator(
+                                        color = parseColorOrDefault(parent.color, MaterialTheme.colorScheme.primary),
+                                        width = 14.dp,
+                                        height = 4.dp,
+                                    )
+                                }
+                                Text(
+                                    selectedParentName,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (selectedParent == null) {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
+                                )
+                            }
+                            Surface(
+                                modifier = Modifier.size(28.dp),
+                                color = if (parentMenuExpanded) {
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
+                                } else {
+                                    Color.Transparent
+                                },
+                                shape = RoundedCornerShape(PomodoroRadius.Sm),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_lucide_chevron_right),
+                                        contentDescription = null,
+                                        modifier = Modifier.rotate(90f),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
                         }
                     }
                     DropdownMenu(
                         expanded = parentMenuExpanded,
                         onDismissRequest = { onParentMenuExpandedChange(false) },
+                        modifier = Modifier.background(MaterialTheme.colorScheme.surface),
                     ) {
                         DropdownMenuItem(
-                            text = { Text("无（作为大类）") },
+                            text = {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Spacer(Modifier.width(14.dp))
+                                    Text(
+                                        "无（作为大类）",
+                                        color = if (parentId == null) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        },
+                                    )
+                                }
+                            },
                             onClick = {
                                 onParentChange(null)
                                 onParentMenuExpandedChange(false)
@@ -414,7 +623,26 @@ private fun CategoryFormCard(
                         )
                         parentOptions.forEach { parent ->
                             DropdownMenuItem(
-                                text = { Text(parent.name) },
+                                text = {
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        ColorIndicator(
+                                            color = parseColorOrDefault(parent.color, MaterialTheme.colorScheme.primary),
+                                            width = 14.dp,
+                                            height = 4.dp,
+                                        )
+                                        Text(
+                                            parent.name,
+                                            color = if (parent.id == parentId) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurface
+                                            },
+                                        )
+                                    }
+                                },
                                 onClick = {
                                     onParentChange(parent.id)
                                     onParentMenuExpandedChange(false)
@@ -478,7 +706,7 @@ private fun ColorPickerRow(
             modifier = Modifier.size(36.dp),
             color = previewColor,
             shape = RoundedCornerShape(PomodoroRadius.Md),
-            border = BorderStroke(2.dp, MaterialTheme.colorScheme.outline),
+            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
         ) {}
     }
 }
@@ -509,7 +737,7 @@ private fun ColorPickerDialog(
                 modifier = Modifier.size(44.dp),
                 color = previewColor,
                 shape = RoundedCornerShape(PomodoroRadius.Md),
-                border = BorderStroke(2.dp, MaterialTheme.colorScheme.outline),
+                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
             ) {}
         }
 
@@ -540,11 +768,11 @@ private fun ColorPickerDialog(
                             color = parseColorOrDefault(swatch, MaterialTheme.colorScheme.primary),
                             shape = RoundedCornerShape(PomodoroRadius.Md),
                             border = BorderStroke(
-                                width = if (color.equals(swatch, ignoreCase = true)) 3.dp else 1.dp,
+                                width = 0.5.dp,
                                 color = if (color.equals(swatch, ignoreCase = true)) {
-                                    MaterialTheme.colorScheme.onSurface
+                                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f)
                                 } else {
-                                    MaterialTheme.colorScheme.outline
+                                    MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
                                 },
                             ),
                         ) {}
@@ -610,13 +838,13 @@ private fun ColorSpectrum(
             color = Color.White,
             radius = 9.dp.toPx(),
             center = indicator,
-            style = Stroke(width = 2.dp.toPx()),
+            style = Stroke(width = 0.5.dp.toPx()),
         )
         drawCircle(
             color = Color.Black.copy(alpha = 0.55f),
             radius = 11.dp.toPx(),
             center = indicator,
-            style = Stroke(width = 1.dp.toPx()),
+            style = Stroke(width = 0.5.dp.toPx()),
         )
     }
 }
@@ -681,7 +909,7 @@ private fun HueSlider(
             color = Color.Black.copy(alpha = 0.55f),
             radius = 10.dp.toPx(),
             center = Offset(x, centerY),
-            style = Stroke(width = 1.dp.toPx()),
+            style = Stroke(width = 0.5.dp.toPx()),
         )
     }
 }
@@ -702,7 +930,7 @@ private fun ArchiveSection(
                 .clickable(onClick = onToggle),
             shape = RoundedCornerShape(PomodoroRadius.Md),
             color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
         ) {
             Row(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
@@ -754,7 +982,7 @@ private fun ArchivedCategoryRow(
             .alpha(0.72f),
         color = MaterialTheme.colorScheme.surfaceVariant,
         shape = RoundedCornerShape(PomodoroRadius.Md),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),

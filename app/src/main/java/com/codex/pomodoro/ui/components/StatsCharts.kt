@@ -34,6 +34,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.codex.pomodoro.ui.theme.PomodoroColors
 import java.time.LocalDate
 import java.time.YearMonth
 import kotlin.math.ceil
@@ -79,6 +80,7 @@ fun DurationBars(
 ) {
     val axisColor = MaterialTheme.colorScheme.onSurfaceVariant
     val gridColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
+    val barColor = PomodoroColors.LightAccent
     val maxMinutes = max(1, ceil((slices.maxOfOrNull { it.seconds } ?: 1) / 60f).toInt())
 
     Canvas(
@@ -135,7 +137,7 @@ fun DurationBars(
             val barHeight = chartHeight * (minutes / maxMinutes).coerceIn(0f, 1f)
             val centerX = left + step * index + step / 2
             drawRoundRect(
-                color = slice.color,
+                color = barColor,
                 topLeft = Offset(centerX - barWidth / 2, top + chartHeight - barHeight),
                 size = Size(barWidth, barHeight),
                 cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()),
@@ -184,7 +186,7 @@ fun HeatmapGrid(
                         day,
                         style = MaterialTheme.typography.labelSmall,
                         color = Color(0xFF9CA3AF),
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.SemiBold,
                     )
                 }
             }

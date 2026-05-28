@@ -68,6 +68,10 @@ class PreferencesManager(
         preferences[Keys.timerNotificationPermissionAsked] ?: false
     }
 
+    val pictureInPictureEnabled: Flow<Boolean> = dataStore.data.map { preferences ->
+        preferences[Keys.pictureInPictureEnabled] ?: false
+    }
+
     val webDavConfig: Flow<WebDavConfig?> = dataStore.data.map { preferences ->
         val url = preferences[Keys.webDavUrl].orEmpty()
         val username = preferences[Keys.webDavUsername].orEmpty()
@@ -160,6 +164,12 @@ class PreferencesManager(
         }
     }
 
+    suspend fun setPictureInPictureEnabled(enabled: Boolean) {
+        dataStore.edit { preferences ->
+            preferences[Keys.pictureInPictureEnabled] = enabled
+        }
+    }
+
     suspend fun saveWebDavConfig(config: WebDavConfig) {
         dataStore.edit { preferences ->
             preferences[Keys.webDavUrl] = config.url.trimEnd('/')
@@ -188,6 +198,7 @@ class PreferencesManager(
         val lifeUpPendingSyncs = stringPreferencesKey("lifeup_pending_syncs")
         val darkThemeEnabled = booleanPreferencesKey("theme_dark_enabled")
         val timerNotificationPermissionAsked = booleanPreferencesKey("timer_notification_permission_asked")
+        val pictureInPictureEnabled = booleanPreferencesKey("picture_in_picture_enabled")
         val webDavUrl = stringPreferencesKey("webdav_url")
         val webDavUsername = stringPreferencesKey("webdav_username")
         val webDavPassword = stringPreferencesKey("webdav_password")
