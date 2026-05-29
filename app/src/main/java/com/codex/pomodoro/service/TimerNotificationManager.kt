@@ -7,12 +7,14 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.codex.pomodoro.MainActivity
 import com.codex.pomodoro.R
 import com.codex.pomodoro.data.preferences.TimerSession
 import com.codex.pomodoro.domain.DateHelpers
+import com.codex.pomodoro.domain.TimerMode
 
 class TimerNotificationManager(
     private val context: Context,
@@ -58,6 +60,18 @@ class TimerNotificationManager(
             .setOngoing(session.isRunning)
             .setContentIntent(contentIntent)
             .setPriority(NotificationCompat.PRIORITY_LOW)
+
+        if (session.isRunning) {
+            val nowElapsedRealtime = SystemClock.elapsedRealtime()
+            val whenMillis = when (session.mode) {
+                TimerMode.CountUp -> System.currentTimeMillis() - session.currentElapsedSeconds(nowElapsedRealtime) * 1000L
+                TimerMode.CountDown -> System.currentTimeMillis() + session.displaySeconds(nowElapsedRealtime) * 1000L
+            }
+            builder
+                .setWhen(whenMillis)
+                .setUsesChronometer(true)
+                .setChronometerCountDown(session.mode == TimerMode.CountDown)
+        }
 
         if (session.isRunning) {
             builder.addAction(

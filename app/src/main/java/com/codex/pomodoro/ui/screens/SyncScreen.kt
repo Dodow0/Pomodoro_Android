@@ -3,6 +3,7 @@ package com.codex.pomodoro.ui.screens
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -24,14 +26,18 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.codex.pomodoro.AppContainer
+import com.codex.pomodoro.R
 import com.codex.pomodoro.ui.components.PwaButton
 import com.codex.pomodoro.ui.components.PwaCard
+import com.codex.pomodoro.ui.components.PwaModal
 import com.codex.pomodoro.ui.components.PwaPageHeader
 import com.codex.pomodoro.ui.components.PwaSwitch
 import com.codex.pomodoro.ui.theme.PomodoroColors
@@ -52,6 +58,8 @@ fun SyncScreen(
     var password by rememberSaveable { mutableStateOf("") }
     var pendingJsonExport by remember { mutableStateOf<String?>(null) }
     var pendingCsvExport by remember { mutableStateOf<String?>(null) }
+    var webDavExpanded by rememberSaveable { mutableStateOf(false) }
+    var pendingWebDavAction by remember { mutableStateOf<WebDavOverwriteAction?>(null) }
     val context = LocalContext.current
     val contentResolver = context.contentResolver
 
@@ -179,57 +187,76 @@ fun SyncScreen(
             }
 
             PwaCard {
-                Text("WebDAV", style = MaterialTheme.typography.titleMedium)
-                OutlinedTextField(
-                    value = url,
-                    onValueChange = { url = it },
-                    label = { Text("服务器地址") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = username,
-                    onValueChange = { username = it },
-                    label = { Text("用户名") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = password,
-                    onValueChange = { password = it },
-                    label = { Text("密码 / 应用密码") },
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                PwaButton(
-                    text = "保存配置",
-                    enabled = !state.isBusy,
-                    onClick = { viewModel.saveWebDavConfig(url, username, password) },
-                    modifier = Modifier.fillMaxWidth(),
-                    primary = false,
-                )
-                PwaButton(
-                    text = "智能合并",
-                    enabled = !state.isBusy,
-                    onClick = viewModel::smartMerge,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { webDavExpanded = !webDavExpanded },
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column {
+                        Text("WebDAV", style = MaterialTheme.typography.titleMedium)
+                        Text("远端备份与恢复", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Icon(
+                        painter = painterResource(R.drawable.ic_lucide_chevron_right),
+                        contentDescription = if (webDavExpanded) "折叠 WebDAV" else "展开 WebDAV",
+                        modifier = Modifier.rotate(if (webDavExpanded) 90f else 0f),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (webDavExpanded) {
+                    OutlinedTextField(
+                        value = url,
+                        onValueChange = { url = it },
+                        label = { Text("服务器地址") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = username,
+                        onValueChange = { username = it },
+                        label = { Text("用户名") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = password,
+                        onValueChange = { password = it },
+                        label = { Text("密码 / 应用密码") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                     PwaButton(
-                        text = "上传备份",
+                        text = "保存配置",
                         enabled = !state.isBusy,
-                        onClick = viewModel::uploadOverwrite,
-                        modifier = Modifier.weight(1f),
+                        onClick = { viewModel.saveWebDavConfig(url, username, password) },
+                        modifier = Modifier.fillMaxWidth(),
                         primary = false,
                     )
                     PwaButton(
-                        text = "下载恢复",
+                        text = "智能合并",
                         enabled = !state.isBusy,
-                        onClick = viewModel::downloadOverwrite,
-                        modifier = Modifier.weight(1f),
-                        primary = false,
+                        onClick = viewModel::smartMerge,
+                        modifier = Modifier.fillMaxWidth(),
                     )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PwaButton(
+                            text = "上传备份",
+                            enabled = !state.isBusy,
+                            onClick = { pendingWebDavAction = WebDavOverwriteAction.Upload },
+                            modifier = Modifier.weight(1f),
+                            primary = false,
+                        )
+                        PwaButton(
+                            text = "下载恢复",
+                            enabled = !state.isBusy,
+                            onClick = { pendingWebDavAction = WebDavOverwriteAction.Download },
+                            modifier = Modifier.weight(1f),
+                            primary = false,
+                        )
+                    }
                 }
             }
 
@@ -284,4 +311,56 @@ fun SyncScreen(
             }
         }
     }
+
+    pendingWebDavAction?.let { action ->
+        WebDavOverwriteDialog(
+            action = action,
+            onDismiss = { pendingWebDavAction = null },
+            onConfirm = {
+                pendingWebDavAction = null
+                when (action) {
+                    WebDavOverwriteAction.Upload -> viewModel.uploadOverwrite()
+                    WebDavOverwriteAction.Download -> viewModel.downloadOverwrite()
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun WebDavOverwriteDialog(
+    action: WebDavOverwriteAction,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    val isUpload = action == WebDavOverwriteAction.Upload
+    PwaModal(onDismiss = onDismiss, width = 300.dp, verticalSpacing = 8.dp) {
+        Text(
+            if (isUpload) "覆盖远端备份？" else "覆盖本机数据？",
+            style = MaterialTheme.typography.titleMedium,
+        )
+        Text(
+            if (isUpload) {
+                "上传备份会用当前本机数据覆盖 WebDAV 上的备份文件。"
+            } else {
+                "下载恢复会用 WebDAV 备份覆盖本机分类和记录，请确认当前本机数据已妥善备份。"
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            PwaButton("取消", onClick = onDismiss, modifier = Modifier.weight(1f), primary = false)
+            PwaButton("继续", onClick = onConfirm, modifier = Modifier.weight(1f))
+        }
+    }
+}
+
+private enum class WebDavOverwriteAction {
+    Upload,
+    Download,
 }

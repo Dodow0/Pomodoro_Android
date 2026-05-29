@@ -4,6 +4,7 @@ import android.app.Service
 import android.content.Intent
 import android.os.Build
 import android.os.IBinder
+import android.os.SystemClock
 import com.codex.pomodoro.PomodoroApplication
 import com.codex.pomodoro.data.db.TimerRecordEntity
 import com.codex.pomodoro.data.preferences.TimerSession
@@ -58,6 +59,7 @@ class TimerService : Service() {
             selectedCategoryId = categoryId,
             selectedCategoryName = categoryName,
             startTimestamp = System.currentTimeMillis(),
+            startElapsedRealtime = SystemClock.elapsedRealtime(),
             elapsed = 0,
             mode = mode,
             targetDuration = targetDuration,
@@ -91,6 +93,7 @@ class TimerService : Service() {
             val resumed = session.copy(
                 isRunning = true,
                 startTimestamp = System.currentTimeMillis() - session.elapsed * 1000L,
+                startElapsedRealtime = SystemClock.elapsedRealtime() - session.elapsed * 1000L,
                 isFinished = false,
             )
             startForegroundTimer(resumed)

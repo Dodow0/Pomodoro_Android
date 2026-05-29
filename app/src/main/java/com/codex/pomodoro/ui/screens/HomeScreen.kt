@@ -1,12 +1,21 @@
 package com.codex.pomodoro.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -19,33 +28,40 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -63,7 +79,6 @@ import com.codex.pomodoro.ui.components.PwaButton
 import com.codex.pomodoro.ui.components.PwaIconButton
 import com.codex.pomodoro.ui.components.PwaPageHeader
 import com.codex.pomodoro.ui.components.PwaSegmentedControl
-import com.codex.pomodoro.ui.components.PwaTextField
 import com.codex.pomodoro.ui.components.SegmentOption
 import com.codex.pomodoro.ui.components.ThreeColumnGrid
 import com.codex.pomodoro.ui.components.parseColorOrDefault
@@ -78,6 +93,16 @@ import com.codex.pomodoro.ui.viewmodel.TimerViewModel
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlin.math.PI
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+private const val MinCircularMinutes = 1
+private const val MaxCircularMinutes = 180
+private const val MaxManualMinutes = 999
 
 @Composable
 fun HomeScreen(
@@ -104,6 +129,7 @@ fun HomeScreen(
     var targetMinutesText by rememberSaveable {
         mutableStateOf((timerState.session.targetDuration / 60).toString())
     }
+    var durationKeypadOpen by rememberSaveable { mutableStateOf(false) }
 
     val lockedCategoryId = timerState.session.selectedCategoryId ?: 0L
     val effectiveCategoryId = if (lockedCategoryId > 0) lockedCategoryId else selectedCategoryId
@@ -167,7 +193,8 @@ fun HomeScreen(
                     isIdle = false,
                     targetMinutesText = targetMinutesText,
                     focusRingSize = minOf(maxWidth * 0.76f, 300.dp),
-                    onTargetMinutesTextChange = {},
+                    onTargetMinutesChange = {},
+                    onTimeClick = {},
                     onPresetMinutes = {},
                     onStart = {},
                     onPauseResume = {
@@ -205,14 +232,11 @@ fun HomeScreen(
                         timerState.elapsedSeconds == 0,
                     targetMinutesText = targetMinutesText,
                     focusRingSize = 300.dp,
-                    onTargetMinutesTextChange = { value ->
-                        val digits = value.filter { it.isDigit() }.take(3)
-                        targetMinutesText = digits
-                        val minutes = digits.toIntOrNull()
-                        if (minutes != null && minutes > 0) {
-                            timerViewModel.setTargetDuration(minutes * 60)
-                        }
+                    onTargetMinutesChange = { minutes ->
+                        targetMinutesText = minutes.toString()
+                        timerViewModel.setTargetDuration(minutes * 60)
                     },
+                    onTimeClick = { durationKeypadOpen = true },
                     onPresetMinutes = { minutes ->
                         targetMinutesText = minutes.toString()
                         timerViewModel.setTargetDuration(minutes * 60)
@@ -262,6 +286,20 @@ fun HomeScreen(
                     },
                 )
             }
+        }
+
+        if (durationKeypadOpen && !isTiming) {
+            CustomDurationKeypadBottomSheet(
+                currentMinutes = targetMinutesText.toIntOrNull()
+                    ?.coerceIn(MinCircularMinutes, MaxManualMinutes)
+                    ?: (timerState.session.targetDuration / 60).coerceIn(MinCircularMinutes, MaxManualMinutes),
+                onDismiss = { durationKeypadOpen = false },
+                onConfirm = { minutes ->
+                    targetMinutesText = minutes.toString()
+                    timerViewModel.setTargetDuration(minutes * 60)
+                    durationKeypadOpen = false
+                },
+            )
         }
 
         if (timerState.session.isFinished) {
@@ -412,7 +450,8 @@ private fun TimerSection(
     isIdle: Boolean,
     targetMinutesText: String,
     focusRingSize: Dp,
-    onTargetMinutesTextChange: (String) -> Unit,
+    onTargetMinutesChange: (Int) -> Unit,
+    onTimeClick: () -> Unit,
     onPresetMinutes: (Int) -> Unit,
     onStart: () -> Unit,
     onPauseResume: () -> Unit,
@@ -451,12 +490,16 @@ private fun TimerSection(
             ringSize = if (isTiming) focusRingSize else 210.dp,
             active = isTiming,
             isDark = isDark,
+            dragEnabled = isIdle && mode == TimerMode.CountDown,
+            targetMinutes = targetMinutesText.toIntOrNull()
+                ?: MinCircularMinutes,
+            onTargetMinutesChange = onTargetMinutesChange,
+            onTimeClick = onTimeClick,
         )
 
         if (isIdle && mode == TimerMode.CountDown) {
             CountdownPresets(
                 targetMinutesText = targetMinutesText,
-                onTargetMinutesTextChange = onTargetMinutesTextChange,
                 onPresetMinutes = onPresetMinutes,
             )
         }
@@ -548,18 +591,66 @@ private fun TimerRing(
     ringSize: Dp,
     active: Boolean,
     isDark: Boolean,
+    dragEnabled: Boolean,
+    targetMinutes: Int,
+    onTargetMinutesChange: (Int) -> Unit,
+    onTimeClick: () -> Unit,
 ) {
     val animatedSize by animateDpAsState(
         targetValue = ringSize,
-        animationSpec = tween(PomodoroMotion.Focus),
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessLow,
+        ),
         label = "timerRingSize",
+    )
+    val timerTextScale = remember(displayTime) { timerTextScale(displayTime) }
+    val animatedTimeSize by animateFloatAsState(
+        targetValue = (if (active) 82f else 56f) * timerTextScale,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessLow,
+        ),
+        label = "timerTimeSize",
     )
     val focusForeground = if (isDark) PomodoroColors.FocusDarkForeground else PomodoroColors.FocusLightForeground
     val ringColor = if (active) focusForeground.copy(alpha = 0.88f) else MaterialTheme.colorScheme.primary
     val trackColor = if (active) focusForeground.copy(alpha = 0.12f) else MaterialTheme.colorScheme.outline
+    val thumbFill = MaterialTheme.colorScheme.surface
+    val currentOnTargetMinutesChange by rememberUpdatedState(onTargetMinutesChange)
+    var circularDragActive by remember { mutableStateOf(false) }
+    val circularMinutes = targetMinutes.coerceIn(MinCircularMinutes, MaxCircularMinutes)
+    val circularFraction = circularMinutesFraction(circularMinutes)
+    val dragModifier = if (dragEnabled) {
+        Modifier.pointerInput(Unit) {
+            detectDragGestures(
+                onDragStart = { offset ->
+                    circularDragActive = isOnTimerRing(offset, size.width, size.height)
+                    if (circularDragActive) {
+                        currentOnTargetMinutesChange(circularMinutesFromOffset(offset, size.width, size.height))
+                    }
+                },
+                onDrag = { change, _ ->
+                    if (circularDragActive) {
+                        currentOnTargetMinutesChange(circularMinutesFromOffset(change.position, size.width, size.height))
+                    }
+                },
+                onDragEnd = {
+                    circularDragActive = false
+                },
+                onDragCancel = {
+                    circularDragActive = false
+                },
+            )
+        }
+    } else {
+        Modifier
+    }
 
     Box(
-        modifier = Modifier.size(animatedSize),
+        modifier = Modifier
+            .size(animatedSize)
+            .then(dragModifier),
         contentAlignment = Alignment.Center,
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
@@ -567,6 +658,7 @@ private fun TimerRing(
             val strokeWidth = if (active) 1.5.dp.toPx() else 4.dp.toPx()
             val diameter = canvasSize.minDimension - strokeWidth
             val topLeft = (strokeWidth / 2)
+            val center = Offset(canvasSize.width / 2f, canvasSize.height / 2f)
             if (mode == TimerMode.CountDown) {
                 drawArc(
                     color = trackColor,
@@ -580,12 +672,33 @@ private fun TimerRing(
                 drawArc(
                     color = ringColor,
                     startAngle = -90f,
-                    sweepAngle = 360f * (1f - progress.coerceIn(0f, 1f)),
+                    sweepAngle = 360f * if (dragEnabled) {
+                        circularFraction
+                    } else {
+                        1f - progress.coerceIn(0f, 1f)
+                    },
                     useCenter = false,
                     topLeft = androidx.compose.ui.geometry.Offset(topLeft, topLeft),
                     size = Size(diameter, diameter),
                     style = Stroke(width = strokeWidth, cap = StrokeCap.Round),
                 )
+                if (dragEnabled) {
+                    val angleRadians = (circularFraction * 360f - 90f) * (PI.toFloat() / 180f)
+                    val thumbCenter = Offset(
+                        x = center.x + cos(angleRadians) * (diameter / 2f),
+                        y = center.y + sin(angleRadians) * (diameter / 2f),
+                    )
+                    drawCircle(
+                        color = ringColor,
+                        radius = 5.dp.toPx(),
+                        center = thumbCenter,
+                    )
+                    drawCircle(
+                        color = thumbFill,
+                        radius = 2.2.dp.toPx(),
+                        center = thumbCenter,
+                    )
+                }
             } else {
                 drawCircle(
                     color = ringColor,
@@ -600,11 +713,12 @@ private fun TimerRing(
         ) {
             Text(
                 text = displayTime,
-                fontSize = if (active) 82.sp else 56.sp,
+                modifier = Modifier.clickable(enabled = dragEnabled, onClick = onTimeClick),
+                fontSize = animatedTimeSize.sp,
                 fontWeight = if (active) FontWeight.Medium else FontWeight.SemiBold,
                 fontFamily = OutfitFontFamily,
                 style = TextStyle(
-                    letterSpacing = if (active) 0.sp else 4.sp,
+                    letterSpacing = if (active) 0.sp else (4f * timerTextScale).sp,
                     fontFeatureSettings = TabularNums,
                 ),
                 color = if (active) focusForeground else MaterialTheme.colorScheme.onSurface,
@@ -618,35 +732,60 @@ private fun TimerRing(
     }
 }
 
+private fun circularMinutesFraction(minutes: Int): Float {
+    val span = (MaxCircularMinutes - MinCircularMinutes).coerceAtLeast(1)
+    return (minutes.coerceIn(MinCircularMinutes, MaxCircularMinutes) - MinCircularMinutes).toFloat() / span
+}
+
+private fun circularMinutesFromOffset(position: Offset, width: Int, height: Int): Int {
+    val centerX = width / 2f
+    val centerY = height / 2f
+    val degrees = (Math.toDegrees(atan2(position.y - centerY, position.x - centerX).toDouble()) + 90.0 + 360.0) % 360.0
+    val fraction = (degrees / 360.0).toFloat()
+    return (MinCircularMinutes + fraction * (MaxCircularMinutes - MinCircularMinutes))
+        .roundToInt()
+        .coerceIn(MinCircularMinutes, MaxCircularMinutes)
+}
+
+private fun isOnTimerRing(position: Offset, width: Int, height: Int): Boolean {
+    val centerX = width / 2f
+    val centerY = height / 2f
+    val radius = minOf(width, height) / 2f
+    val distance = sqrt(
+        (position.x - centerX) * (position.x - centerX) +
+            (position.y - centerY) * (position.y - centerY),
+    )
+    return distance in (radius * 0.72f)..(radius * 1.12f)
+}
+
+private fun timerTextScale(text: String): Float {
+    val standardLength = 5
+    val length = text.length.coerceAtLeast(1)
+    return if (length <= standardLength) 1f else standardLength.toFloat() / length
+}
+
 @Composable
 private fun CountdownPresets(
     targetMinutesText: String,
-    onTargetMinutesTextChange: (String) -> Unit,
     onPresetMinutes: (Int) -> Unit,
 ) {
+    val presetMinutes = listOf(25, 45, 60)
+    val selectedMinutes = targetMinutesText.toIntOrNull()
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        listOf(25, 45, 60).forEach { minutes ->
+        presetMinutes.forEach { minutes ->
             CountdownPresetButton(
                 minutes = minutes,
-                selected = targetMinutesText.toIntOrNull() == minutes,
+                selected = selectedMinutes == minutes,
                 onClick = { onPresetMinutes(minutes) },
                 modifier = Modifier
                     .weight(1f)
                     .height(48.dp),
             )
         }
-        PwaTextField(
-            value = targetMinutesText,
-            onValueChange = onTargetMinutesTextChange,
-            placeholder = "自定义",
-            modifier = Modifier.weight(1f),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-            textAlign = TextAlign.Center,
-        )
     }
 }
 
@@ -675,6 +814,133 @@ private fun CountdownPresetButton(
                 "${minutes}分",
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CustomDurationKeypadBottomSheet(
+    currentMinutes: Int,
+    onConfirm: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var draft by rememberSaveable(currentMinutes) {
+        mutableStateOf(currentMinutes.coerceIn(MinCircularMinutes, MaxManualMinutes).toString())
+    }
+    val parsedMinutes = draft.toIntOrNull()
+    val canConfirm = parsedMinutes != null && parsedMinutes in MinCircularMinutes..MaxManualMinutes
+    val keys = remember {
+        listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "退格", "0", "确定")
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 32.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(18.dp),
+        ) {
+            Text(
+                "自定义倒计时",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                shape = RoundedCornerShape(PomodoroRadius.Md),
+                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
+            ) {
+                Text(
+                    text = if (draft.isBlank()) "-- 分钟" else "${draft} 分钟",
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 18.dp),
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontFamily = OutfitFontFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (canConfirm) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+            }
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(3),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(238.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                userScrollEnabled = false,
+            ) {
+                items(keys) { key ->
+                    DurationKeypadButton(
+                        label = key,
+                        enabled = key != "确定" || canConfirm,
+                        primary = key == "确定",
+                        destructive = key == "退格",
+                        onClick = {
+                            when (key) {
+                                "退格" -> draft = draft.dropLast(1)
+                                "确定" -> parsedMinutes?.let(onConfirm)
+                                else -> if (draft.length < 3) {
+                                    draft = (draft + key).trimStart('0').ifEmpty { "0" }
+                                }
+                            }
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DurationKeypadButton(
+    label: String,
+    enabled: Boolean,
+    primary: Boolean,
+    destructive: Boolean,
+    onClick: () -> Unit,
+) {
+    val containerColor = when {
+        primary && enabled -> MaterialTheme.colorScheme.primary
+        destructive -> MaterialTheme.colorScheme.surfaceVariant
+        else -> MaterialTheme.colorScheme.surfaceVariant
+    }
+    val contentColor = when {
+        primary && enabled -> MaterialTheme.colorScheme.onPrimary
+        destructive -> PomodoroColors.Danger
+        enabled -> MaterialTheme.colorScheme.onSurface
+        else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+    }
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(52.dp)
+            .clickable(enabled = enabled, onClick = onClick),
+        color = if (enabled) containerColor else containerColor.copy(alpha = 0.5f),
+        shape = RoundedCornerShape(PomodoroRadius.Md),
+        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline.copy(alpha = if (enabled) 0.5f else 0.22f)),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Text(
+                label,
+                style = MaterialTheme.typography.titleSmall,
+                color = contentColor,
+                fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 softWrap = false,
             )
@@ -741,6 +1007,11 @@ private fun CategorySection(
     onSelectAsCategory: (CategoryEntity) -> Unit,
     onSelectChild: (CategoryEntity) -> Unit,
 ) {
+    var lastExpandedParent by remember { mutableStateOf<CategoryEntity?>(null) }
+    if (selectedParent != null) {
+        lastExpandedParent = selectedParent
+    }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -773,35 +1044,41 @@ private fun CategorySection(
                 )
             }
 
-            selectedParent?.let { parent ->
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        "${parent.name} 的细分",
-                        modifier = Modifier.fillMaxWidth(),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    val children = childrenByParent[parent.id].orEmpty()
-                    if (children.isEmpty()) {
+            AnimatedVisibility(
+                visible = selectedParent != null,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut(),
+            ) {
+                lastExpandedParent?.let { parent ->
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(
-                            "该大类下暂无小类，请前往分类页添加",
+                            "${parent.name} 的细分",
                             modifier = Modifier.fillMaxWidth(),
-                            textAlign = TextAlign.Center,
-                            style = MaterialTheme.typography.bodySmall,
+                            style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontWeight = FontWeight.SemiBold,
                         )
-                    } else {
-                        ThreeColumnGrid(
-                            items = children,
-                            horizontalGap = 8.dp,
-                            verticalGap = 8.dp,
-                        ) { child ->
-                            ChildCategoryCard(
-                                category = child,
-                                selected = selectedCategoryId == child.id,
-                                onSelect = { onSelectChild(child) },
+                        val children = childrenByParent[parent.id].orEmpty()
+                        if (children.isEmpty()) {
+                            Text(
+                                "该大类下暂无小类，请前往分类页添加",
+                                modifier = Modifier.fillMaxWidth(),
+                                textAlign = TextAlign.Center,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                        } else {
+                            ThreeColumnGrid(
+                                items = children,
+                                horizontalGap = 8.dp,
+                                verticalGap = 8.dp,
+                            ) { child ->
+                                ChildCategoryCard(
+                                    category = child,
+                                    selected = selectedCategoryId == child.id,
+                                    onSelect = { onSelectChild(child) },
+                                )
+                            }
                         }
                     }
                 }

@@ -1,6 +1,7 @@
 package com.codex.pomodoro.data.preferences
 
 import android.content.Context
+import android.os.SystemClock
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
@@ -27,19 +28,40 @@ class PreferencesManager(
     }
 
     val timerSession: Flow<TimerSession> = dataStore.data.map { preferences ->
+        val nowMillis = System.currentTimeMillis()
+        val nowElapsedRealtime = SystemClock.elapsedRealtime()
+        val startedAt = preferences[Keys.timerStartTimestamp]?.takeIf { it > 0 }
+        val savedStartElapsedRealtime = preferences[Keys.timerStartElapsedRealtime]?.takeIf { it > 0 }
+        val savedElapsed = preferences[Keys.timerElapsed] ?: 0
+        val isRunning = preferences[Keys.timerIsRunning] ?: false
+        val shouldRebuildMonotonicStart = isRunning &&
+            startedAt != null &&
+            (savedStartElapsedRealtime == null || savedStartElapsedRealtime > nowElapsedRealtime)
+        val migratedStartElapsedRealtime = if (shouldRebuildMonotonicStart) {
+            val wallElapsedSeconds = ((nowMillis - startedAt) / 1000).coerceAtLeast(0)
+            nowElapsedRealtime - wallElapsedSeconds * 1000L
+        } else {
+            savedStartElapsedRealtime
+        }
         val session = TimerSession(
-            isRunning = preferences[Keys.timerIsRunning] ?: false,
+            isRunning = isRunning,
             selectedCategoryId = preferences[Keys.timerCategoryId]?.takeIf { it > 0 },
             selectedCategoryName = preferences[Keys.timerCategoryName],
-            startTimestamp = preferences[Keys.timerStartTimestamp]?.takeIf { it > 0 },
-            elapsed = preferences[Keys.timerElapsed] ?: 0,
+            startTimestamp = startedAt,
+            startElapsedRealtime = migratedStartElapsedRealtime,
+            elapsed = savedElapsed,
             mode = TimerMode.fromWire(preferences[Keys.timerMode]),
             targetDuration = preferences[Keys.timerTargetDuration] ?: 25 * 60,
             isFinished = preferences[Keys.timerIsFinished] ?: false,
         )
-        val startedAt = session.startTimestamp
-        val age = startedAt?.let { System.currentTimeMillis() - it }
-        if (session.hasCategory && startedAt != null && age != null && age in 0..MAX_RESTORE_AGE_MS) {
+        val wallAge = startedAt?.let { nowMillis - it }
+        val monotonicAge = session.startElapsedRealtime?.let { nowElapsedRealtime - it }
+        val canRestoreSession = session.hasCategory && startedAt != null && if (session.isRunning) {
+            monotonicAge != null && monotonicAge in 0..MAX_RESTORE_AGE_MS
+        } else {
+            wallAge != null && wallAge in 0..MAX_RESTORE_AGE_MS
+        }
+        if (canRestoreSession) {
             session
         } else if (session.isFinished) {
             session
@@ -89,6 +111,7 @@ class PreferencesManager(
             preferences[Keys.timerCategoryId] = session.selectedCategoryId ?: 0L
             preferences[Keys.timerCategoryName] = session.selectedCategoryName.orEmpty()
             preferences[Keys.timerStartTimestamp] = session.startTimestamp ?: 0L
+            preferences[Keys.timerStartElapsedRealtime] = session.startElapsedRealtime ?: 0L
             preferences[Keys.timerElapsed] = session.elapsed
             preferences[Keys.timerMode] = session.mode.wireValue
             preferences[Keys.timerTargetDuration] = session.targetDuration
@@ -102,6 +125,7 @@ class PreferencesManager(
             preferences.remove(Keys.timerCategoryId)
             preferences.remove(Keys.timerCategoryName)
             preferences.remove(Keys.timerStartTimestamp)
+            preferences.remove(Keys.timerStartElapsedRealtime)
             preferences.remove(Keys.timerElapsed)
             preferences.remove(Keys.timerMode)
             preferences.remove(Keys.timerTargetDuration)
@@ -189,6 +213,7 @@ class PreferencesManager(
         val timerCategoryId = longPreferencesKey("timer_category_id")
         val timerCategoryName = stringPreferencesKey("timer_category_name")
         val timerStartTimestamp = longPreferencesKey("timer_start_timestamp")
+        val timerStartElapsedRealtime = longPreferencesKey("timer_start_elapsed_realtime")
         val timerElapsed = intPreferencesKey("timer_elapsed")
         val timerMode = stringPreferencesKey("timer_mode")
         val timerTargetDuration = intPreferencesKey("timer_target_duration")

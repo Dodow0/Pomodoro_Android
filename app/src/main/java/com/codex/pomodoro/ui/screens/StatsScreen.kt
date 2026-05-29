@@ -190,7 +190,10 @@ fun StatsScreen(
 
                 if (state.mode != StatsRangeMode.Day) {
                     ChartCard(title = "每日时长趋势（分钟）") {
-                        DurationBars(slices = dateSlices)
+                        DurationBars(
+                            slices = dateSlices,
+                            labelStrideOverride = if (state.mode == StatsRangeMode.Month) 7 else null,
+                        )
                     }
                 }
 

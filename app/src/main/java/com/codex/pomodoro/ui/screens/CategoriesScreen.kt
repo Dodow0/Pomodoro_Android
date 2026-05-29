@@ -1,10 +1,14 @@
 package com.codex.pomodoro.ui.screens
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,8 +17,10 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -33,6 +39,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -41,6 +48,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
@@ -50,9 +58,11 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -69,12 +79,14 @@ import com.codex.pomodoro.ui.components.PwaPageHeader
 import com.codex.pomodoro.ui.components.PwaTextField
 import com.codex.pomodoro.ui.components.parseColorOrDefault
 import com.codex.pomodoro.ui.theme.PomodoroColors
+import com.codex.pomodoro.ui.theme.PomodoroMotion
 import com.codex.pomodoro.ui.theme.PomodoroRadius
 import com.codex.pomodoro.ui.theme.PomodoroSpacing
 import com.codex.pomodoro.ui.viewmodel.CategoryViewModel
 import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyGridState
 import android.graphics.Color as AndroidColor
+import kotlin.math.roundToInt
 
 @Composable
 fun CategoriesScreen(
@@ -98,6 +110,7 @@ fun CategoriesScreen(
     var pendingAction by remember { mutableStateOf<CategoryAction?>(null) }
     var orderedCategories by remember { mutableStateOf<List<CategoryEntity>>(emptyList()) }
     var isReordering by remember { mutableStateOf(false) }
+    var revealedCategoryId by rememberSaveable { mutableLongStateOf(0L) }
     val gridState = rememberLazyGridState()
     val haptic = LocalHapticFeedback.current
 
@@ -244,6 +257,14 @@ fun CategoriesScreen(
                         isParent = isParent,
                         expanded = expanded,
                         isDragging = false,
+                        actionsRevealed = revealedCategoryId == category.id,
+                        onActionsRevealedChange = { revealed ->
+                            revealedCategoryId = if (revealed) {
+                                category.id
+                            } else {
+                                0L
+                            }
+                        },
                         onToggleExpand = {
                             expandedIdList = if (expanded) {
                                 expandedIdList - category.id
@@ -267,6 +288,14 @@ fun CategoriesScreen(
                             isParent = isParent,
                             expanded = expanded,
                             isDragging = isDragging,
+                            actionsRevealed = revealedCategoryId == category.id,
+                            onActionsRevealedChange = { revealed ->
+                                revealedCategoryId = if (revealed) {
+                                    category.id
+                                } else {
+                                    0L
+                                }
+                            },
                             onToggleExpand = {
                                 expandedIdList = if (expanded) {
                                     expandedIdList - category.id
@@ -388,6 +417,8 @@ private fun CategoryGridCard(
     isParent: Boolean,
     expanded: Boolean,
     isDragging: Boolean,
+    actionsRevealed: Boolean,
+    onActionsRevealedChange: (Boolean) -> Unit,
     onToggleExpand: () -> Unit,
     onEdit: () -> Unit,
     onAddChild: () -> Unit,
@@ -397,88 +428,204 @@ private fun CategoryGridCard(
 ) {
     val categoryColor = parseColorOrDefault(category.color, MaterialTheme.colorScheme.primary)
     val background = if (isParent) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceVariant
+    val shape = RoundedCornerShape(PomodoroRadius.Md)
     val borderColor = if (isDragging) {
         MaterialTheme.colorScheme.primary.copy(alpha = 0.75f)
     } else {
         MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
     }
+    val revealWidthPx = with(LocalDensity.current) { SwipeRevealWidth.toPx() }
+    var isSwiping by remember { mutableStateOf(false) }
+    var dragOffsetPx by remember { mutableStateOf(0f) }
+    val animatedOffsetPx by animateFloatAsState(
+        targetValue = if (actionsRevealed) -revealWidthPx else 0f,
+        animationSpec = tween(PomodoroMotion.Normal),
+        label = "categorySwipeOffset",
+    )
+    val swipeOffsetPx = if (isSwiping) dragOffsetPx else animatedOffsetPx
+    val revealProgress = (-swipeOffsetPx / revealWidthPx).coerceIn(0f, 1f)
+    val actionContentAlpha by animateFloatAsState(
+        targetValue = revealProgress,
+        animationSpec = tween(PomodoroMotion.Fast),
+        label = "categorySwipeActionAlpha",
+    )
+    val archiveActionColor by animateColorAsState(
+        targetValue = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.58f + revealProgress * 0.34f),
+        animationSpec = tween(PomodoroMotion.Fast),
+        label = "categoryArchiveActionColor",
+    )
+    val deleteActionColor by animateColorAsState(
+        targetValue = PomodoroColors.DangerDark.copy(alpha = 0.62f + revealProgress * 0.38f),
+        animationSpec = tween(PomodoroMotion.Fast),
+        label = "categoryDeleteActionColor",
+    )
 
-    Surface(
+    Box(
         modifier = modifier
             .fillMaxWidth()
             .padding(start = if (isParent) 0.dp else 16.dp)
-            .clickable(onClick = onEdit),
-        color = background,
-        shape = RoundedCornerShape(PomodoroRadius.Md),
-        border = BorderStroke(if (isDragging) 1.dp else 0.5.dp, borderColor),
+            .clip(shape),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            modifier = Modifier
+                .matchParentSize()
+                .background(MaterialTheme.colorScheme.surfaceVariant),
+            horizontalArrangement = Arrangement.End,
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            SwipeActionButton(
+                icon = R.drawable.ic_lucide_archive,
+                label = "归档",
+                backgroundColor = archiveActionColor,
+                contentAlpha = actionContentAlpha,
+                onClick = {
+                    onActionsRevealedChange(false)
+                    onArchive()
+                },
+                modifier = Modifier
+                    .width(SwipeActionWidth)
+                    .fillMaxHeight(),
+            )
+            SwipeActionButton(
+                icon = R.drawable.ic_lucide_trash_2,
+                label = "删除",
+                backgroundColor = deleteActionColor,
+                contentAlpha = actionContentAlpha,
+                onClick = {
+                    onActionsRevealedChange(false)
+                    onDelete()
+                },
+                modifier = Modifier
+                    .width(SwipeActionWidth)
+                    .fillMaxHeight(),
+            )
+        }
+
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .offset { IntOffset(swipeOffsetPx.roundToInt(), 0) }
+                .pointerInput(revealWidthPx) {
+                    detectHorizontalDragGestures(
+                        onDragStart = {
+                            isSwiping = true
+                            dragOffsetPx = if (actionsRevealed) -revealWidthPx else 0f
+                        },
+                        onHorizontalDrag = { _, dragAmount ->
+                            dragOffsetPx = (dragOffsetPx + dragAmount).coerceIn(-revealWidthPx, 0f)
+                        },
+                        onDragEnd = {
+                            onActionsRevealedChange(dragOffsetPx <= -revealWidthPx * 0.42f)
+                            isSwiping = false
+                        },
+                        onDragCancel = {
+                            isSwiping = false
+                        },
+                    )
+                }
+                .clickable {
+                    if (actionsRevealed) {
+                        onActionsRevealedChange(false)
+                    } else {
+                        onEdit()
+                    }
+                },
+            color = background,
+            border = BorderStroke(if (isDragging) 1.dp else 0.5.dp, borderColor),
         ) {
             Row(
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                if (isParent) {
-                    PwaIconButton(
-                        icon = R.drawable.ic_lucide_chevron_right,
-                        contentDescription = if (expanded) "收起小类" else "展开小类",
-                        onClick = onToggleExpand,
-                        modifier = Modifier.rotate(if (expanded) 90f else 0f),
-                        size = 32.dp,
-                    )
-                } else {
-                    Spacer(Modifier.width(32.dp))
-                }
-                ColorIndicator(color = categoryColor)
-                Column(
+                Row(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Text(
-                        category.name,
-                        style = MaterialTheme.typography.titleSmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    durationText?.let {
+                    if (isParent) {
+                        PwaIconButton(
+                            icon = R.drawable.ic_lucide_chevron_right,
+                            contentDescription = if (expanded) "收起小类" else "展开小类",
+                            onClick = onToggleExpand,
+                            modifier = Modifier.rotate(if (expanded) 90f else 0f),
+                            size = 32.dp,
+                        )
+                    } else {
+                        Spacer(Modifier.width(32.dp))
+                    }
+                    ColorIndicator(color = categoryColor)
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
                         Text(
-                            it,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            category.name,
+                            style = MaterialTheme.typography.titleSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        durationText?.let {
+                            Text(
+                                it,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (isParent) {
+                        PwaIconButton(
+                            icon = R.drawable.ic_lucide_plus,
+                            contentDescription = "添加小类",
+                            onClick = onAddChild,
+                            tint = MaterialTheme.colorScheme.primary,
+                            size = 28.dp,
                         )
                     }
                 }
             }
+        }
+    }
+}
 
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (isParent) {
-                    PwaIconButton(
-                        icon = R.drawable.ic_lucide_plus,
-                        contentDescription = "添加小类",
-                        onClick = onAddChild,
-                        tint = MaterialTheme.colorScheme.primary,
-                        size = 28.dp,
-                    )
-                    PwaIconButton(
-                        icon = R.drawable.ic_lucide_archive,
-                        contentDescription = "归档分类",
-                        onClick = onArchive,
-                        size = 28.dp,
-                    )
-                }
-                PwaIconButton(
-                    icon = R.drawable.ic_lucide_trash_2,
-                    contentDescription = "删除分类",
-                    onClick = onDelete,
-                    size = 28.dp,
-                )
-            }
+@Composable
+private fun SwipeActionButton(
+    icon: Int,
+    label: String,
+    backgroundColor: Color,
+    contentAlpha: Float,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier
+            .background(backgroundColor)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            modifier = Modifier.alpha(contentAlpha),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Icon(
+                painter = painterResource(icon),
+                contentDescription = label,
+                tint = Color.White,
+                modifier = Modifier.size(16.dp),
+            )
+            Text(
+                label,
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+            )
         }
     }
 }
@@ -1068,6 +1215,9 @@ private val colorPresets = listOf(
     "#111827",
     "#8B5CF6",
 )
+
+private val SwipeActionWidth = 72.dp
+private val SwipeRevealWidth = 144.dp
 
 private const val defaultColor = "#3B82F6"
 

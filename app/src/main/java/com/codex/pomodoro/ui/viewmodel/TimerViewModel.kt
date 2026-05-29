@@ -2,6 +2,7 @@ package com.codex.pomodoro.ui.viewmodel
 
 import android.content.Context
 import android.content.Intent
+import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -31,7 +32,7 @@ class TimerViewModel(
     private val appContext: Context,
     private val preferencesManager: PreferencesManager,
 ) : ViewModel() {
-    private val ticker = MutableStateFlow(System.currentTimeMillis())
+    private val ticker = MutableStateFlow(SystemClock.elapsedRealtime())
 
     private val session = preferencesManager.timerSession
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), TimerSession())
@@ -48,7 +49,7 @@ class TimerViewModel(
     init {
         viewModelScope.launch {
             while (true) {
-                ticker.value = System.currentTimeMillis()
+                ticker.value = SystemClock.elapsedRealtime()
                 delay(1_000)
             }
         }

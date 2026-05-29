@@ -76,6 +76,7 @@ fun PieChart(
 @Composable
 fun DurationBars(
     slices: List<ChartSlice>,
+    labelStrideOverride: Int? = null,
     modifier: Modifier = Modifier,
 ) {
     val axisColor = MaterialTheme.colorScheme.onSurfaceVariant
@@ -131,7 +132,7 @@ fun DurationBars(
 
         val step = chartWidth / slices.size
         val barWidth = min(36.dp.toPx(), step * 0.56f)
-        val labelStride = max(1, ceil(slices.size / 7f).toInt())
+        val labelStride = labelStrideOverride ?: max(1, ceil(slices.size / 7f).toInt())
         slices.forEachIndexed { index, slice ->
             val minutes = slice.seconds / 60f
             val barHeight = chartHeight * (minutes / maxMinutes).coerceIn(0f, 1f)
