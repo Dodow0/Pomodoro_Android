@@ -23,6 +23,7 @@ import kotlinx.coroutines.launch
 class TimerService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var tickerJob: Job? = null
+    private var countdownCompletionInProgress = false
     private lateinit var notifier: TimerNotificationManager
 
     private val container by lazy {
@@ -43,6 +44,7 @@ class TimerService : Service() {
             ACTION_PAUSE -> handlePause()
             ACTION_RESUME -> handleResume()
             ACTION_STOP -> handleStop()
+            ACTION_COMPLETE_COUNTDOWN -> handleCompleteCountdown()
             ACTION_DISMISS_FINISHED -> handleDismissFinished()
             null -> handleRestoreIfRunning()
         }
@@ -82,7 +84,7 @@ class TimerService : Service() {
             )
             container.preferencesManager.saveTimerSession(paused)
             tickerJob?.cancel()
-            notifier.notifyTimer(paused, paused.displayTime())
+            notifier.notifyTimer(paused)
         }
     }
 
@@ -112,6 +114,15 @@ class TimerService : Service() {
         }
     }
 
+    private fun handleCompleteCountdown() {
+        serviceScope.launch {
+            val session = container.preferencesManager.timerSession.first()
+            if (completeCountdownIfElapsed(session)) {
+                tickerJob?.cancel()
+            }
+        }
+    }
+
     private fun handleDismissFinished() {
         serviceScope.launch {
             val session = container.preferencesManager.timerSession.first()
@@ -136,7 +147,7 @@ class TimerService : Service() {
     private fun startForegroundTimer(session: TimerSession) {
         startForeground(
             TimerNotificationManager.NOTIFICATION_ID,
-            notifier.buildTimerNotification(session, session.displayTime()),
+            notifier.buildTimerNotification(session),
         )
     }
 
@@ -147,20 +158,35 @@ class TimerService : Service() {
                 val session = container.preferencesManager.timerSession.first()
                 if (!session.isRunning) return@launch
 
-                if (
-                    session.mode == TimerMode.CountDown &&
-                    session.currentElapsedSeconds() >= session.targetDuration
-                ) {
-                    completeSession(session.copy(elapsed = session.targetDuration), finishedByCountdown = true)
-                    stopForegroundCompat(removeNotification = false)
-                    notifier.showFinished(session.selectedCategoryName, session.targetDuration)
-                    stopSelf()
+                if (completeCountdownIfElapsed(session)) {
                     return@launch
                 }
 
                 startForegroundTimer(session)
                 delay(1_000)
             }
+        }
+    }
+
+    private suspend fun completeCountdownIfElapsed(session: TimerSession): Boolean {
+        if (
+            countdownCompletionInProgress ||
+            !session.isRunning ||
+            session.mode != TimerMode.CountDown ||
+            session.currentElapsedSeconds() < session.targetDuration
+        ) {
+            return false
+        }
+
+        countdownCompletionInProgress = true
+        try {
+            completeSession(session.copy(elapsed = session.targetDuration), finishedByCountdown = true)
+            stopForegroundCompat(removeNotification = false)
+            notifier.showFinished(session.selectedCategoryName, session.targetDuration)
+            stopSelf()
+            return true
+        } finally {
+            countdownCompletionInProgress = false
         }
     }
 
@@ -234,6 +260,7 @@ class TimerService : Service() {
         const val ACTION_PAUSE = "com.codex.pomodoro.timer.PAUSE"
         const val ACTION_RESUME = "com.codex.pomodoro.timer.RESUME"
         const val ACTION_STOP = "com.codex.pomodoro.timer.STOP"
+        const val ACTION_COMPLETE_COUNTDOWN = "com.codex.pomodoro.timer.COMPLETE_COUNTDOWN"
         const val ACTION_DISMISS_FINISHED = "com.codex.pomodoro.timer.DISMISS_FINISHED"
 
         const val EXTRA_CATEGORY_ID = "extra_category_id"

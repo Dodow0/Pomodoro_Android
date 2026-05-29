@@ -37,10 +37,7 @@ class TimerNotificationManager(
         platformNotificationManager.createNotificationChannel(channel)
     }
 
-    fun buildTimerNotification(
-        session: TimerSession,
-        displayTime: String,
-    ): Notification {
+    fun buildTimerNotification(session: TimerSession): Notification {
         ensureChannel()
 
         val contentIntent = PendingIntent.getActivity(
@@ -53,7 +50,6 @@ class TimerNotificationManager(
         val builder = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_timer)
             .setContentTitle(session.selectedCategoryName ?: "Pomodoro")
-            .setContentText(displayTime)
             .setCategory(NotificationCompat.CATEGORY_STOPWATCH)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setOnlyAlertOnce(true)
@@ -108,8 +104,8 @@ class TimerNotificationManager(
         notifySafely(NOTIFICATION_ID, notification)
     }
 
-    fun notifyTimer(session: TimerSession, displayTime: String) {
-        notifySafely(NOTIFICATION_ID, buildTimerNotification(session, displayTime))
+    fun notifyTimer(session: TimerSession) {
+        notifySafely(NOTIFICATION_ID, buildTimerNotification(session))
     }
 
     fun cancel() {

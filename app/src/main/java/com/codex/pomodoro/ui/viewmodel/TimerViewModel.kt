@@ -33,6 +33,7 @@ class TimerViewModel(
     private val preferencesManager: PreferencesManager,
 ) : ViewModel() {
     private val ticker = MutableStateFlow(SystemClock.elapsedRealtime())
+    private var requestedCountdownCompletionForStart: Long? = null
 
     private val session = preferencesManager.timerSession
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), TimerSession())
@@ -49,9 +50,28 @@ class TimerViewModel(
     init {
         viewModelScope.launch {
             while (true) {
-                ticker.value = SystemClock.elapsedRealtime()
+                val now = SystemClock.elapsedRealtime()
+                ticker.value = now
+                completeCountdownIfElapsed(now)
                 delay(1_000)
             }
+        }
+    }
+
+    private fun completeCountdownIfElapsed(nowElapsedRealtime: Long) {
+        val current = session.value
+        if (
+            current.isRunning &&
+            current.mode == TimerMode.CountDown &&
+            current.currentElapsedSeconds(nowElapsedRealtime) >= current.targetDuration
+        ) {
+            val startKey = current.startTimestamp ?: current.startElapsedRealtime
+            if (requestedCountdownCompletionForStart != startKey) {
+                requestedCountdownCompletionForStart = startKey
+                dispatch(TimerService.ACTION_COMPLETE_COUNTDOWN)
+            }
+        } else if (!current.isRunning || current.mode != TimerMode.CountDown) {
+            requestedCountdownCompletionForStart = null
         }
     }
 

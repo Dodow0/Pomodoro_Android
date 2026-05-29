@@ -30,6 +30,7 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -56,6 +57,7 @@ fun SyncScreen(
     var url by rememberSaveable { mutableStateOf("") }
     var username by rememberSaveable { mutableStateOf("") }
     var password by rememberSaveable { mutableStateOf("") }
+    var passwordVisible by rememberSaveable { mutableStateOf(false) }
     var pendingJsonExport by remember { mutableStateOf<String?>(null) }
     var pendingCsvExport by remember { mutableStateOf<String?>(null) }
     var webDavExpanded by rememberSaveable { mutableStateOf(false) }
@@ -225,7 +227,23 @@ fun SyncScreen(
                         onValueChange = { password = it },
                         label = { Text("密码 / 应用密码") },
                         singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
+                        visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            Icon(
+                                painter = painterResource(
+                                    if (passwordVisible) {
+                                        R.drawable.ic_lucide_eye_off
+                                    } else {
+                                        R.drawable.ic_lucide_eye
+                                    },
+                                ),
+                                contentDescription = if (passwordVisible) "隐藏密码" else "显示密码",
+                                modifier = Modifier
+                                    .clickable { passwordVisible = !passwordVisible }
+                                    .padding(8.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        },
                         modifier = Modifier.fillMaxWidth(),
                     )
                     PwaButton(
