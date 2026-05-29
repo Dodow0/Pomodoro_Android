@@ -7,10 +7,10 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -21,17 +21,19 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items as lazyColumnItems
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -74,13 +76,10 @@ import com.codex.pomodoro.R
 import com.codex.pomodoro.data.db.CategoryEntity
 import com.codex.pomodoro.domain.TimerMode
 import com.codex.pomodoro.ui.components.CategoryBadge
-import com.codex.pomodoro.ui.components.ColorIndicator
 import com.codex.pomodoro.ui.components.PwaButton
-import com.codex.pomodoro.ui.components.PwaIconButton
 import com.codex.pomodoro.ui.components.PwaPageHeader
 import com.codex.pomodoro.ui.components.PwaSegmentedControl
 import com.codex.pomodoro.ui.components.SegmentOption
-import com.codex.pomodoro.ui.components.ThreeColumnGrid
 import com.codex.pomodoro.ui.components.parseColorOrDefault
 import com.codex.pomodoro.ui.theme.PomodoroColors
 import com.codex.pomodoro.ui.theme.PomodoroMotion
@@ -121,20 +120,16 @@ fun HomeScreen(
     val categories by categoryViewModel.activeCategories.collectAsStateWithLifecycle()
     val timerState by timerViewModel.uiState.collectAsStateWithLifecycle()
 
-    val parents = categories.filter { it.parentId == null }
-    val childrenByParent = categories.filter { it.parentId != null }.groupBy { it.parentId }
-
     var selectedCategoryId by rememberSaveable { mutableLongStateOf(0L) }
-    var selectedParentId by rememberSaveable { mutableLongStateOf(0L) }
     var targetMinutesText by rememberSaveable {
         mutableStateOf((timerState.session.targetDuration / 60).toString())
     }
     var durationKeypadOpen by rememberSaveable { mutableStateOf(false) }
+    var categoryPickerOpen by rememberSaveable { mutableStateOf(false) }
 
     val lockedCategoryId = timerState.session.selectedCategoryId ?: 0L
     val effectiveCategoryId = if (lockedCategoryId > 0) lockedCategoryId else selectedCategoryId
     val selectedCategory = categories.firstOrNull { it.id == effectiveCategoryId }
-    val selectedParent = parents.firstOrNull { it.id == selectedParentId }
     val isTiming = !timerState.session.isFinished &&
         (timerState.session.isRunning || timerState.elapsedSeconds > 0)
     val appBackground by animateColorAsState(
@@ -191,8 +186,11 @@ fun HomeScreen(
                     isDark = darkTheme,
                     isRunning = timerState.session.isRunning,
                     isIdle = false,
+                    categories = categories,
+                    selectedCategoryId = effectiveCategoryId,
                     targetMinutesText = targetMinutesText,
                     focusRingSize = minOf(maxWidth * 0.76f, 300.dp),
+                    onCategoryPickerClick = {},
                     onTargetMinutesChange = {},
                     onTimeClick = {},
                     onPresetMinutes = {},
@@ -230,8 +228,11 @@ fun HomeScreen(
                     isIdle = !timerState.session.isFinished &&
                         !timerState.session.isRunning &&
                         timerState.elapsedSeconds == 0,
+                    categories = categories,
+                    selectedCategoryId = selectedCategoryId,
                     targetMinutesText = targetMinutesText,
                     focusRingSize = 300.dp,
+                    onCategoryPickerClick = { categoryPickerOpen = true },
                     onTargetMinutesChange = { minutes ->
                         targetMinutesText = minutes.toString()
                         timerViewModel.setTargetDuration(minutes * 60)
@@ -260,32 +261,19 @@ fun HomeScreen(
                     onStop = timerViewModel::stop,
                 )
 
-                CategorySection(
-                    parents = parents,
-                    childrenByParent = childrenByParent,
-                    selectedParent = selectedParent,
-                    selectedCategoryId = selectedCategoryId,
-                    onSelectParent = { parent ->
-                        if (selectedParentId != parent.id) {
-                            selectedParentId = parent.id
-                            selectedCategoryId = 0L
-                        } else {
-                            selectedParentId = 0L
-                            selectedCategoryId = 0L
-                        }
-                    },
-                    onSelectAsCategory = { parent ->
-                        selectedCategoryId = if (selectedCategoryId == parent.id) 0L else parent.id
-                    },
-                    onSelectChild = { child ->
-                        selectedCategoryId = if (selectedCategoryId == child.id) {
-                            selectedParent?.id ?: 0L
-                        } else {
-                            child.id
-                        }
-                    },
-                )
             }
+        }
+
+        if (categoryPickerOpen && !isTiming) {
+            CategoryPickerBottomSheet(
+                categories = categories,
+                selectedCategoryId = selectedCategoryId,
+                onDismiss = { categoryPickerOpen = false },
+                onSelect = { category ->
+                    selectedCategoryId = category.id
+                    categoryPickerOpen = false
+                },
+            )
         }
 
         if (durationKeypadOpen && !isTiming) {
@@ -448,8 +436,11 @@ private fun TimerSection(
     isDark: Boolean,
     isRunning: Boolean,
     isIdle: Boolean,
+    categories: List<CategoryEntity>,
+    selectedCategoryId: Long,
     targetMinutesText: String,
     focusRingSize: Dp,
+    onCategoryPickerClick: () -> Unit,
     onTargetMinutesChange: (Int) -> Unit,
     onTimeClick: () -> Unit,
     onPresetMinutes: (Int) -> Unit,
@@ -496,6 +487,13 @@ private fun TimerSection(
             onTargetMinutesChange = onTargetMinutesChange,
             onTimeClick = onTimeClick,
         )
+
+        if (isIdle) {
+            CategoryPickerButton(
+                selectedCategory = categories.firstOrNull { it.id == selectedCategoryId },
+                onClick = onCategoryPickerClick,
+            )
+        }
 
         if (isIdle && mode == TimerMode.CountDown) {
             CountdownPresets(
@@ -821,6 +819,237 @@ private fun CountdownPresetButton(
     }
 }
 
+@Composable
+private fun CategoryPickerButton(
+    selectedCategory: CategoryEntity?,
+    onClick: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier
+            .height(40.dp)
+            .clickable(onClick = onClick),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        shape = RoundedCornerShape(PomodoroRadius.Pill),
+        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            selectedCategory?.let { category ->
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .background(
+                            parseColorOrDefault(category.color, MaterialTheme.colorScheme.primary),
+                            CircleShape,
+                        ),
+                )
+            }
+            Text(
+                selectedCategory?.name ?: "选择分类",
+                style = MaterialTheme.typography.labelLarge,
+                color = if (selectedCategory == null) {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                },
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                softWrap = false,
+            )
+            Icon(
+                painter = painterResource(R.drawable.ic_lucide_chevron_right),
+                contentDescription = null,
+                modifier = Modifier
+                    .size(14.dp)
+                    .rotate(90f),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CategoryPickerBottomSheet(
+    categories: List<CategoryEntity>,
+    selectedCategoryId: Long,
+    onSelect: (CategoryEntity) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val activeCategories = remember(categories) { categories.filterNot { it.archived } }
+    val parents = remember(activeCategories) { activeCategories.filter { it.parentId == null } }
+    val activeParentIds = remember(parents) { parents.map { it.id }.toSet() }
+    val childrenByParent = remember(activeCategories) {
+        activeCategories
+            .filter { it.parentId != null && it.parentId in activeParentIds }
+            .groupBy { it.parentId }
+    }
+    var expandedParentIds by rememberSaveable { mutableStateOf(emptyList<Long>()) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Text(
+                "选择分类",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            if (activeCategories.isEmpty()) {
+                Text(
+                    "暂无分类",
+                    modifier = Modifier.padding(vertical = 12.dp),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(360.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    parents.forEach { parent ->
+                        val children = childrenByParent[parent.id].orEmpty()
+                        val expanded = parent.id in expandedParentIds
+                        item(key = "parent-${parent.id}") {
+                            CategoryPickerRow(
+                                category = parent,
+                                selected = selectedCategoryId == parent.id,
+                                isParent = true,
+                                hasChildren = children.isNotEmpty(),
+                                expanded = expanded,
+                                onClick = {
+                                    if (children.isEmpty()) {
+                                        onSelect(parent)
+                                    } else {
+                                        expandedParentIds = if (expanded) {
+                                            expandedParentIds - parent.id
+                                        } else {
+                                            (expandedParentIds + parent.id).distinct()
+                                        }
+                                    }
+                                },
+                            )
+                        }
+                        if (expanded) {
+                            lazyColumnItems(
+                                items = children,
+                                key = { child -> "child-${child.id}" },
+                            ) { child ->
+                                CategoryPickerRow(
+                                    category = child,
+                                    selected = selectedCategoryId == child.id,
+                                    isParent = false,
+                                    onClick = { onSelect(child) },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CategoryPickerRow(
+    category: CategoryEntity,
+    selected: Boolean,
+    isParent: Boolean,
+    hasChildren: Boolean = false,
+    expanded: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val categoryColor = parseColorOrDefault(category.color, MaterialTheme.colorScheme.primary)
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(48.dp)
+            .clickable(onClick = onClick),
+        color = if (selected) MaterialTheme.colorScheme.surfaceVariant else Color.Transparent,
+        shape = RoundedCornerShape(PomodoroRadius.Md),
+    ) {
+        Row(
+            modifier = Modifier.padding(
+                start = if (isParent) 12.dp else 44.dp,
+                end = 12.dp,
+            ),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            if (!isParent) {
+                Box(
+                    modifier = Modifier
+                        .width(1.dp)
+                        .height(24.dp)
+                        .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.38f)),
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .size(if (isParent) 8.dp else 4.dp)
+                    .background(
+                        if (isParent) {
+                            categoryColor.copy(alpha = 0.9f)
+                        } else {
+                            categoryColor.copy(alpha = 0.45f)
+                        },
+                        CircleShape,
+                    ),
+            )
+            Text(
+                category.name,
+                modifier = Modifier.weight(1f),
+                style = if (isParent) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                fontWeight = when {
+                    isParent -> FontWeight.SemiBold
+                    selected -> FontWeight.Medium
+                    else -> FontWeight.Normal
+                },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (isParent && hasChildren) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_lucide_chevron_right),
+                    contentDescription = if (expanded) "折叠小类" else "展开小类",
+                    modifier = Modifier
+                        .size(16.dp)
+                        .rotate(if (expanded) 90f else 0f),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            AnimatedVisibility(
+                visible = selected,
+                enter = fadeIn() + expandHorizontally(),
+                exit = fadeOut() + shrinkHorizontally(),
+            ) {
+                Text(
+                    "✓",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun CustomDurationKeypadBottomSheet(
@@ -993,180 +1222,6 @@ private fun FinishOverlay(
                     height = 58.dp,
                 )
             }
-        }
-    }
-}
-
-@Composable
-private fun CategorySection(
-    parents: List<CategoryEntity>,
-    childrenByParent: Map<Long?, List<CategoryEntity>>,
-    selectedParent: CategoryEntity?,
-    selectedCategoryId: Long,
-    onSelectParent: (CategoryEntity) -> Unit,
-    onSelectAsCategory: (CategoryEntity) -> Unit,
-    onSelectChild: (CategoryEntity) -> Unit,
-) {
-    var lastExpandedParent by remember { mutableStateOf<CategoryEntity?>(null) }
-    if (selectedParent != null) {
-        lastExpandedParent = selectedParent
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surfaceVariant)
-            .padding(horizontal = 20.dp, vertical = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Text(
-            "选择分类",
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            fontWeight = FontWeight.SemiBold,
-        )
-
-        if (parents.isEmpty()) {
-            Text("暂无分类", color = MaterialTheme.colorScheme.onSurfaceVariant)
-        } else {
-            ThreeColumnGrid(
-                items = parents,
-                horizontalGap = 8.dp,
-                verticalGap = 8.dp,
-            ) { parent ->
-                ParentCategoryCard(
-                    parent = parent,
-                    hasChildren = childrenByParent[parent.id].orEmpty().isNotEmpty(),
-                    expanded = selectedParent?.id == parent.id,
-                    selected = selectedCategoryId == parent.id,
-                    onExpand = { onSelectParent(parent) },
-                    onSelect = { onSelectAsCategory(parent) },
-                )
-            }
-
-            AnimatedVisibility(
-                visible = selectedParent != null,
-                enter = expandVertically() + fadeIn(),
-                exit = shrinkVertically() + fadeOut(),
-            ) {
-                lastExpandedParent?.let { parent ->
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(
-                            "${parent.name} 的细分",
-                            modifier = Modifier.fillMaxWidth(),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        val children = childrenByParent[parent.id].orEmpty()
-                        if (children.isEmpty()) {
-                            Text(
-                                "该大类下暂无小类，请前往分类页添加",
-                                modifier = Modifier.fillMaxWidth(),
-                                textAlign = TextAlign.Center,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        } else {
-                            ThreeColumnGrid(
-                                items = children,
-                                horizontalGap = 8.dp,
-                                verticalGap = 8.dp,
-                            ) { child ->
-                                ChildCategoryCard(
-                                    category = child,
-                                    selected = selectedCategoryId == child.id,
-                                    onSelect = { onSelectChild(child) },
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ParentCategoryCard(
-    parent: CategoryEntity,
-    hasChildren: Boolean,
-    expanded: Boolean,
-    selected: Boolean,
-    onExpand: () -> Unit,
-    onSelect: () -> Unit,
-) {
-    val categoryColor = parseColorOrDefault(parent.color, MaterialTheme.colorScheme.primary)
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .aspectRatio(1.58f)
-            .clickable(onClick = onSelect),
-        color = if (expanded) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(8.dp),
-        border = BorderStroke(
-            0.5.dp,
-            if (selected) categoryColor.copy(alpha = 0.72f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.6f),
-        ),
-    ) {
-        Column(
-            modifier = Modifier.padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                ColorIndicator(color = categoryColor, width = 14.dp, height = 4.dp)
-                if (hasChildren) {
-                    PwaIconButton(
-                        icon = R.drawable.ic_lucide_chevron_right,
-                        contentDescription = if (expanded) "收起小类" else "展开小类",
-                        onClick = onExpand,
-                        modifier = Modifier.rotate(if (expanded) 90f else 0f),
-                        size = 24.dp,
-                    )
-                }
-            }
-            Text(
-                parent.name,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-            )
-        }
-    }
-}
-
-@Composable
-private fun ChildCategoryCard(
-    category: CategoryEntity,
-    selected: Boolean,
-    onSelect: () -> Unit,
-) {
-    val categoryColor = parseColorOrDefault(category.color, MaterialTheme.colorScheme.primary)
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .aspectRatio(1.75f)
-            .clickable(onClick = onSelect),
-        color = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(8.dp),
-        border = BorderStroke(
-            0.5.dp,
-            if (selected) categoryColor.copy(alpha = 0.72f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.6f),
-        ),
-    ) {
-        Column(
-            modifier = Modifier.padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            ColorIndicator(color = categoryColor, width = 14.dp, height = 4.dp)
-            Text(
-                category.name,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-            )
         }
     }
 }
