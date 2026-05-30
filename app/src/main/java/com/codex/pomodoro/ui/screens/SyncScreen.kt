@@ -2,8 +2,15 @@ package com.codex.pomodoro.ui.screens
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -42,6 +49,7 @@ import com.codex.pomodoro.ui.components.PwaModal
 import com.codex.pomodoro.ui.components.PwaPageHeader
 import com.codex.pomodoro.ui.components.PwaSwitch
 import com.codex.pomodoro.ui.theme.PomodoroColors
+import com.codex.pomodoro.ui.theme.PomodoroMotion
 import com.codex.pomodoro.ui.theme.PomodoroSpacing
 import com.codex.pomodoro.ui.viewmodel.SyncViewModel
 import java.io.OutputStreamWriter
@@ -189,91 +197,108 @@ fun SyncScreen(
             }
 
             PwaCard {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { webDavExpanded = !webDavExpanded },
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column {
-                        Text("WebDAV", style = MaterialTheme.typography.titleMedium)
-                        Text("远端备份与恢复", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Column {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = { webDavExpanded = !webDavExpanded },
+                            ),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column {
+                            Text("WebDAV", style = MaterialTheme.typography.titleMedium)
+                            Text("远端备份与恢复", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Icon(
+                            painter = painterResource(R.drawable.ic_lucide_chevron_right),
+                            contentDescription = if (webDavExpanded) "折叠 WebDAV" else "展开 WebDAV",
+                            modifier = Modifier.rotate(if (webDavExpanded) 90f else 0f),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
-                    Icon(
-                        painter = painterResource(R.drawable.ic_lucide_chevron_right),
-                        contentDescription = if (webDavExpanded) "折叠 WebDAV" else "展开 WebDAV",
-                        modifier = Modifier.rotate(if (webDavExpanded) 90f else 0f),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                if (webDavExpanded) {
-                    OutlinedTextField(
-                        value = url,
-                        onValueChange = { url = it },
-                        label = { Text("服务器地址") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = username,
-                        onValueChange = { username = it },
-                        label = { Text("用户名") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    OutlinedTextField(
-                        value = password,
-                        onValueChange = { password = it },
-                        label = { Text("密码 / 应用密码") },
-                        singleLine = true,
-                        visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                        trailingIcon = {
-                            Icon(
-                                painter = painterResource(
-                                    if (passwordVisible) {
-                                        R.drawable.ic_lucide_eye_off
-                                    } else {
-                                        R.drawable.ic_lucide_eye
-                                    },
-                                ),
-                                contentDescription = if (passwordVisible) "隐藏密码" else "显示密码",
-                                modifier = Modifier
-                                    .clickable { passwordVisible = !passwordVisible }
-                                    .padding(8.dp),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    AnimatedVisibility(
+                        visible = webDavExpanded,
+                        enter = expandVertically(animationSpec = tween(PomodoroMotion.Normal)) +
+                            fadeIn(animationSpec = tween(PomodoroMotion.Fast)),
+                        exit = shrinkVertically(animationSpec = tween(PomodoroMotion.Normal)) +
+                            fadeOut(animationSpec = tween(PomodoroMotion.Fast)),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(top = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            OutlinedTextField(
+                                value = url,
+                                onValueChange = { url = it },
+                                label = { Text("服务器地址") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
                             )
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    PwaButton(
-                        text = "保存配置",
-                        enabled = !state.isBusy,
-                        onClick = { viewModel.saveWebDavConfig(url, username, password) },
-                        modifier = Modifier.fillMaxWidth(),
-                        primary = false,
-                    )
-                    PwaButton(
-                        text = "智能合并",
-                        enabled = !state.isBusy,
-                        onClick = viewModel::smartMerge,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        PwaButton(
-                            text = "上传备份",
-                            enabled = !state.isBusy,
-                            onClick = { pendingWebDavAction = WebDavOverwriteAction.Upload },
-                            modifier = Modifier.weight(1f),
-                            primary = false,
-                        )
-                        PwaButton(
-                            text = "下载恢复",
-                            enabled = !state.isBusy,
-                            onClick = { pendingWebDavAction = WebDavOverwriteAction.Download },
-                            modifier = Modifier.weight(1f),
-                            primary = false,
-                        )
+                            OutlinedTextField(
+                                value = username,
+                                onValueChange = { username = it },
+                                label = { Text("用户名") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            OutlinedTextField(
+                                value = password,
+                                onValueChange = { password = it },
+                                label = { Text("密码 / 应用密码") },
+                                singleLine = true,
+                                visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                                trailingIcon = {
+                                    Icon(
+                                        painter = painterResource(
+                                            if (passwordVisible) {
+                                                R.drawable.ic_lucide_eye_off
+                                            } else {
+                                                R.drawable.ic_lucide_eye
+                                            },
+                                        ),
+                                        contentDescription = if (passwordVisible) "隐藏密码" else "显示密码",
+                                        modifier = Modifier
+                                            .clickable { passwordVisible = !passwordVisible }
+                                            .padding(8.dp),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            PwaButton(
+                                text = "保存配置",
+                                enabled = !state.isBusy,
+                                onClick = { viewModel.saveWebDavConfig(url, username, password) },
+                                modifier = Modifier.fillMaxWidth(),
+                                primary = false,
+                            )
+                            PwaButton(
+                                text = "智能合并",
+                                enabled = !state.isBusy,
+                                onClick = viewModel::smartMerge,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                PwaButton(
+                                    text = "上传备份",
+                                    enabled = !state.isBusy,
+                                    onClick = { pendingWebDavAction = WebDavOverwriteAction.Upload },
+                                    modifier = Modifier.weight(1f),
+                                    primary = false,
+                                )
+                                PwaButton(
+                                    text = "下载恢复",
+                                    enabled = !state.isBusy,
+                                    onClick = { pendingWebDavAction = WebDavOverwriteAction.Download },
+                                    modifier = Modifier.weight(1f),
+                                    primary = false,
+                                )
+                            }
+                        }
                     }
                 }
             }

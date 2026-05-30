@@ -1,6 +1,6 @@
 package com.codex.pomodoro.ui.screens
 
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
@@ -10,6 +10,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -43,6 +44,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -87,6 +89,8 @@ import sh.calvin.reorderable.ReorderableItem
 import sh.calvin.reorderable.rememberReorderableLazyGridState
 import android.graphics.Color as AndroidColor
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 @Composable
 fun CategoriesScreen(
@@ -219,7 +223,7 @@ fun CategoriesScreen(
         )
     }
 
-    LaunchedEffect(scrollToFormRequest, gridItems.size) {
+    LaunchedEffect(scrollToFormRequest) {
         if (scrollToFormRequest > 0) {
             gridState.animateScrollToItem(index = gridItems.size)
         }
@@ -435,20 +439,22 @@ private fun CategoryGridCard(
         MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
     }
     val revealWidthPx = with(LocalDensity.current) { SwipeRevealWidth.toPx() }
+    val coroutineScope = rememberCoroutineScope()
+    val swipeOffset = remember(category.id) {
+        Animatable(if (actionsRevealed) -revealWidthPx else 0f)
+    }
     var isSwiping by remember { mutableStateOf(false) }
-    var dragOffsetPx by remember { mutableStateOf(0f) }
-    val animatedOffsetPx by animateFloatAsState(
-        targetValue = if (actionsRevealed) -revealWidthPx else 0f,
-        animationSpec = tween(PomodoroMotion.Normal),
-        label = "categorySwipeOffset",
-    )
-    val swipeOffsetPx = if (isSwiping) dragOffsetPx else animatedOffsetPx
+    LaunchedEffect(actionsRevealed, revealWidthPx) {
+        if (!isSwiping) {
+            swipeOffset.animateTo(
+                targetValue = if (actionsRevealed) -revealWidthPx else 0f,
+                animationSpec = tween(PomodoroMotion.Normal),
+            )
+        }
+    }
+    val swipeOffsetPx = swipeOffset.value
     val revealProgress = (-swipeOffsetPx / revealWidthPx).coerceIn(0f, 1f)
-    val actionContentAlpha by animateFloatAsState(
-        targetValue = revealProgress,
-        animationSpec = tween(PomodoroMotion.Fast),
-        label = "categorySwipeActionAlpha",
-    )
+    val actionContentAlpha = revealProgress
     val archiveActionColor by animateColorAsState(
         targetValue = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.58f + revealProgress * 0.34f),
         animationSpec = tween(PomodoroMotion.Fast),
@@ -506,30 +512,66 @@ private fun CategoryGridCard(
                 .fillMaxWidth()
                 .offset { IntOffset(swipeOffsetPx.roundToInt(), 0) }
                 .pointerInput(revealWidthPx) {
+                    var dragStartOffsetPx = 0f
+                    var dragAmountTotalPx = 0f
+                    var dragCurrentOffsetPx = swipeOffset.value
+                    var snapJob: Job? = null
                     detectHorizontalDragGestures(
                         onDragStart = {
                             isSwiping = true
-                            dragOffsetPx = if (actionsRevealed) -revealWidthPx else 0f
+                            snapJob?.cancel()
+                            dragStartOffsetPx = swipeOffset.value
+                            dragAmountTotalPx = 0f
+                            dragCurrentOffsetPx = dragStartOffsetPx
+                            coroutineScope.launch {
+                                swipeOffset.stop()
+                            }
                         },
                         onHorizontalDrag = { _, dragAmount ->
-                            dragOffsetPx = (dragOffsetPx + dragAmount).coerceIn(-revealWidthPx, 0f)
+                            dragAmountTotalPx += dragAmount
+                            dragCurrentOffsetPx = (dragStartOffsetPx + dragAmountTotalPx).coerceIn(-revealWidthPx, 0f)
+                            snapJob?.cancel()
+                            snapJob = coroutineScope.launch {
+                                swipeOffset.snapTo(dragCurrentOffsetPx)
+                            }
                         },
                         onDragEnd = {
-                            onActionsRevealedChange(dragOffsetPx <= -revealWidthPx * 0.42f)
+                            snapJob?.cancel()
+                            val shouldReveal = dragCurrentOffsetPx <= -revealWidthPx * 0.42f
+                            onActionsRevealedChange(shouldReveal)
                             isSwiping = false
+                            coroutineScope.launch {
+                                swipeOffset.snapTo(dragCurrentOffsetPx)
+                                swipeOffset.animateTo(
+                                    targetValue = if (shouldReveal) -revealWidthPx else 0f,
+                                    animationSpec = tween(PomodoroMotion.Normal),
+                                )
+                            }
                         },
                         onDragCancel = {
+                            snapJob?.cancel()
+                            val target = if (actionsRevealed) -revealWidthPx else 0f
                             isSwiping = false
+                            coroutineScope.launch {
+                                swipeOffset.animateTo(
+                                    targetValue = target,
+                                    animationSpec = tween(PomodoroMotion.Normal),
+                                )
+                            }
                         },
                     )
                 }
-                .clickable {
-                    if (actionsRevealed) {
-                        onActionsRevealedChange(false)
-                    } else {
-                        onEdit()
-                    }
-                },
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {
+                        if (actionsRevealed) {
+                            onActionsRevealedChange(false)
+                        } else {
+                            onEdit()
+                        }
+                    },
+                ),
             color = background,
             border = BorderStroke(if (isDragging) 1.dp else 0.5.dp, borderColor),
         ) {
@@ -1074,7 +1116,11 @@ private fun ArchiveSection(
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable(onClick = onToggle),
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onToggle,
+                ),
             shape = RoundedCornerShape(PomodoroRadius.Md),
             color = MaterialTheme.colorScheme.surface,
             border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
