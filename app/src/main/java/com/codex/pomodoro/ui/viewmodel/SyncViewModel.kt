@@ -16,13 +16,24 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
+enum class SyncMessageType {
+    Success,
+    Error,
+}
+
+data class SyncMessage(
+    val text: String,
+    val type: SyncMessageType,
+    val id: Long,
+)
+
 data class SyncUiState(
     val hasUnsyncedChanges: Boolean = false,
     val lifeUpEnabled: Boolean = false,
     val webDavConfig: WebDavConfig? = null,
     val exportedJson: String = "",
     val exportedCsv: String = "",
-    val message: String = "",
+    val message: SyncMessage? = null,
     val isBusy: Boolean = false,
     val pendingLifeUpCount: Int = 0,
 )
@@ -33,6 +44,7 @@ class SyncViewModel(
     private val webDavSyncRepository: WebDavSyncRepository,
     private val lifeUpIntegration: LifeUpIntegration,
 ) : ViewModel() {
+    private var nextMessageId = 0L
     private val localState = kotlinx.coroutines.flow.MutableStateFlow(
         SyncUiState(),
     )
@@ -67,12 +79,12 @@ class SyncViewModel(
                     password = password,
                 ),
             )
-            setMessage("WebDAV 配置已保存")
+            setMessage("WebDAV 配置已保存", SyncMessageType.Success)
         }
     }
 
     fun exportJson(onExported: (String) -> Unit = {}) {
-        runBusy("JSON 已导出") {
+        runBusy(successMessage = null) {
             val raw = transferRepository.exportAsJson()
             localState.value = localState.value.copy(exportedJson = raw, exportedCsv = "")
             onExported(raw)
@@ -80,7 +92,7 @@ class SyncViewModel(
     }
 
     fun exportCsv(onExported: (String) -> Unit = {}) {
-        runBusy("CSV 已导出") {
+        runBusy(successMessage = null) {
             val raw = transferRepository.exportAsCsv()
             localState.value = localState.value.copy(exportedCsv = raw, exportedJson = "")
             onExported(raw)
@@ -90,28 +102,28 @@ class SyncViewModel(
     fun importJson(rawJson: String) {
         runBusy("JSON 导入完成") {
             val result = transferRepository.importFromJson(rawJson)
-            setMessage("导入 ${result.categoryCount} 个分类，${result.recordCount} 条记录")
+            setMessage("导入 ${result.categoryCount} 个分类，${result.recordCount} 条记录", SyncMessageType.Success)
         }
     }
 
     fun uploadOverwrite() {
         runBusy("上传覆盖完成") {
             val result = webDavSyncRepository.uploadOverwrite()
-            setMessage("已上传 ${result.categories} 个分类，${result.records} 条记录")
+            setMessage("已上传 ${result.categories} 个分类，${result.records} 条记录", SyncMessageType.Success)
         }
     }
 
     fun downloadOverwrite() {
         runBusy("拉取覆盖完成") {
             val result = webDavSyncRepository.downloadOverwrite()
-            setMessage("已拉取 ${result.categories} 个分类，${result.records} 条记录")
+            setMessage("已拉取 ${result.categories} 个分类，${result.records} 条记录", SyncMessageType.Success)
         }
     }
 
     fun smartMerge() {
         runBusy("智能合并完成") {
             val result = webDavSyncRepository.smartMerge()
-            setMessage("新增 ${result.newCategories} 个分类，${result.newRecords} 条记录")
+            setMessage("新增 ${result.newCategories} 个分类，${result.newRecords} 条记录", SyncMessageType.Success)
         }
     }
 
@@ -122,40 +134,53 @@ class SyncViewModel(
             for (pendingSync in pendingSyncs) {
                 val result = lifeUpIntegration.syncPendingPomodoroToLifeUp(pendingSync)
                 if (!result.triggered) {
-                    setMessage("已同步 ${syncedCount} 条，剩余待稍后重试")
+                    setMessage("已同步 ${syncedCount} 条，剩余待稍后重试", SyncMessageType.Success)
                     return@runBusy
                 }
                 syncedCount += 1
             }
-            setMessage("已同步 ${syncedCount} 条 LifeUp 记录")
+            setMessage("已同步 ${syncedCount} 条 LifeUp 记录", SyncMessageType.Success)
         }
     }
 
-    fun showMessage(message: String) {
-        setMessage(message)
+    fun showMessage(message: String, type: SyncMessageType = SyncMessageType.Error) {
+        setMessage(message, type)
+    }
+
+    fun clearMessage(messageId: Long) {
+        val currentMessage = localState.value.message ?: return
+        if (currentMessage.id == messageId) {
+            localState.value = localState.value.copy(message = null)
+        }
     }
 
     private fun runBusy(
-        successMessage: String,
+        successMessage: String?,
         block: suspend () -> Unit,
     ) {
         viewModelScope.launch {
-            localState.value = localState.value.copy(isBusy = true, message = "")
+            localState.value = localState.value.copy(isBusy = true, message = null)
             try {
                 block()
-                if (localState.value.message.isBlank()) {
-                    setMessage(successMessage)
+                if (successMessage != null && localState.value.message == null) {
+                    setMessage(successMessage, SyncMessageType.Success)
                 }
             } catch (error: Exception) {
-                setMessage(error.message ?: "操作失败")
+                setMessage(error.message ?: "操作失败", SyncMessageType.Error)
             } finally {
                 localState.value = localState.value.copy(isBusy = false)
             }
         }
     }
 
-    private fun setMessage(message: String) {
-        localState.value = localState.value.copy(message = message)
+    private fun setMessage(message: String, type: SyncMessageType) {
+        localState.value = localState.value.copy(
+            message = SyncMessage(
+                text = message,
+                type = type,
+                id = ++nextMessageId,
+            ),
+        )
     }
 
     companion object {

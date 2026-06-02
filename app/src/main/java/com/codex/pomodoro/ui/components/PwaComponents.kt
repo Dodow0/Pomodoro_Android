@@ -475,20 +475,31 @@ fun PwaModal(
     horizontalAlignment: Alignment.Horizontal = Alignment.CenterHorizontally,
     verticalSpacing: Dp = 8.dp,
     contentPadding: Dp = 28.dp,
+    dismissOnScrimClick: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Dialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false),
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            dismissOnBackPress = dismissOnScrimClick,
+            dismissOnClickOutside = dismissOnScrimClick,
+        ),
     ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(PomodoroColors.Scrim)
-                .clickable(
-                    indication = null,
-                    interactionSource = remember { MutableInteractionSource() },
-                    onClick = onDismiss,
+                .then(
+                    if (dismissOnScrimClick) {
+                        Modifier.clickable(
+                            indication = null,
+                            interactionSource = remember { MutableInteractionSource() },
+                            onClick = onDismiss,
+                        )
+                    } else {
+                        Modifier
+                    },
                 ),
             contentAlignment = Alignment.Center,
         ) {
